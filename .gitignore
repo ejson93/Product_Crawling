@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+data/manuals/
+data/usp_images/
+data/exports/*.xlsx
+data/exports/*.zip
+!docs/exports/*.xlsx

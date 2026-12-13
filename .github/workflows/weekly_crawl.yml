@@ -1,0 +1,124 @@
+name: Weekly Appliance Crawler & GitHub Pages Deploy
+
+on:
+  schedule:
+    # 매주 월요일 새벽 03:00 KST (일요일 18:00 UTC) — 전체 제조사 주요 가전 주간 가격 업데이트
+    - cron: "0 18 * * 0"
+  workflow_dispatch:
+    inputs:
+      manufacturer:
+        description: "크롤링 대상 제조사 (all: 5개사 전체 / lg / samsung / xiaomi / haier / midea)"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - lg
+          - samsung
+          - xiaomi
+          - haier
+          - midea
+      categories:
+        description: "카테고리 선택 (major: TV·냉장고·세탁기·에어컨·청정기·청소기 등 주요 전체 / all: 전체 / 또는 쉼표구분 예: TV,냉장고,세탁기)"
+        required: false
+        default: "major"
+        type: string
+      mode:
+        description: "크롤링 모드 (price_only: 주간 가격 누적 / full: 전체 스펙·주요스펙·USP)"
+        required: true
+        default: "price_only"
+        type: choice
+        options:
+          - price_only
+          - full
+      include_image_usp:
+        description: "이미지 OCR USP 추출 포함 여부 (체크 해제 시 10배 고속, 90분 타임아웃 방지)"
+        required: false
+        default: false
+        type: boolean
+      max_products:
+        description: "카테고리당 최대 수집 개수 제한 (비우면 전체 수집, 빠른 테스트는 5~10 권장)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  crawl-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install system OCR (Korean + English) & Python packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-kor
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          playwright install chromium --with-deps
+
+      - name: Run Appliance Crawler CLI
+        env:
+          PYTHONUNBUFFERED: "1"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+          GDRIVE_FOLDER_ID: "1sjPwHlkL98I8pJUP4Rhj4Ml5F-vgoMYM"
+          GDRIVE_ACCOUNT: "ejson93@gmail.com"
+        run: |
+          MFR="${{ github.event.inputs.manufacturer || 'all' }}"
+          CATS="${{ github.event.inputs.categories || 'major' }}"
+          MODE="${{ github.event.inputs.mode || 'price_only' }}"
+          MAXP="${{ github.event.inputs.max_products || '' }}"
+          IMG_USP="${{ github.event.inputs.include_image_usp || 'false' }}"
+          EXTRA="--max-runtime-minutes 70"
+          if [ -n "$MAXP" ]; then
+            EXTRA="$EXTRA --max-products $MAXP"
+          fi
+          if [ "$IMG_USP" != "true" ]; then
+            EXTRA="$EXTRA --no-image-usp"
+          fi
+          if [ -n "$GDRIVE_SERVICE_ACCOUNT_JSON" ]; then
+            EXTRA="$EXTRA --gdrive-upload"
+          fi
+          python scripts/run_crawl_cli.py \
+            --manufacturer "$MFR" \
+            --categories "$CATS" \
+            --mode "$MODE" \
+            --no-manuals \
+            --export \
+            --build-html \
+            $EXTRA
+
+      - name: Upload Excel & Standalone HTML Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: appliance-crawler-outputs
+          path: |
+            docs/exports/*.xlsx
+            data/exports/appliance-crawler-standalone.html
+            docs/index.html
+
+      - name: Commit updated DB, Excel, and GitHub Pages site
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/crawler.db docs/index.html docs/data/ docs/exports/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: weekly appliance DB & GitHub Pages update ($(date -u +%Y-%m-%d))"
+            git push
+          else
+            echo "No changes to commit."
+          fi

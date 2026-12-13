@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>가전제품 정보 크롤러 &amp; 주간 DB 매니저</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', -apple-system, BlinkMacSystemFont, sans-serif; }
+    .tab-active { border-bottom: 2px solid #2563eb; color: #1d4ed8; font-weight: 700; }
+    .log-box { font-family: Consolas, 'Courier New', monospace; font-size: 12px; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold text-lg">AC</div>
+        <div>
+          <h1 class="text-lg font-bold text-slate-900">가전제품 통합 크롤러 &amp; 주간 DB</h1>
+          <p class="text-xs text-slate-500">LG전자 · 삼성전자 · 하이얼 · 메이디 · 샤오미 | 모델·스펙·USP(텍스트/이미지)·매뉴얼·주간 가격추이</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="downloadExcel()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg shadow-sm flex items-center gap-1.5">
+          <span>📥</span><span>엑셀(.xlsx) 내보내기</span>
+        </button>
+      </div>
+    </div>
+    <!-- Tabs -->
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 flex gap-6 text-sm border-t border-slate-100">
+      <button id="tab-btn-crawl" onclick="switchTab('crawl')" class="py-3 tab-active">🚀 크롤링 실행</button>
+      <button id="tab-btn-products" onclick="switchTab('products')" class="py-3 text-slate-600 hover:text-slate-900">📦 수집된 제품 DB</button>
+      <button id="tab-btn-schedules" onclick="switchTab('schedules')" class="py-3 text-slate-600 hover:text-slate-900">🗓️ 주간 자동 스케줄</button>
+      <button id="tab-btn-settings" onclick="switchTab('settings')" class="py-3 text-slate-600 hover:text-slate-900">⚙️ OCR / 설정</button>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <!-- KPI Cards -->
+    <section class="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+        <div class="text-xs text-slate-500">수집된 총 제품</div>
+        <div id="kpi-products" class="text-2xl font-bold text-slate-900 mt-1">0</div>
+      </div>
+      <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+        <div class="text-xs text-slate-500">추출된 USP · 기능 항목</div>
+        <div id="kpi-usps" class="text-2xl font-bold text-blue-700 mt-1">0</div>
+      </div>
+      <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+        <div class="text-xs text-slate-500">다운로드된 매뉴얼 (PDF)</div>
+        <div id="kpi-manuals" class="text-2xl font-bold text-emerald-700 mt-1">0</div>
+      </div>
+      <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+        <div class="text-xs text-slate-500">날짜별 가격 이력 건수</div>
+        <div id="kpi-prices" class="text-2xl font-bold text-amber-600 mt-1">0</div>
+      </div>
+    </section>
+
+    <!-- TAB 1: CRAWL RUNNER -->
+    <section id="tab-crawl" class="space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Left: Manufacturer & Category Selector -->
+        <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="font-bold text-slate-900 text-base">1. 크롤링 대상 제조사 및 가전 카테고리 선택</h2>
+            <button onclick="loadCategories(true)" class="text-xs px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-100">🔄 카테고리 목록 새로고침</button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">제조사 선택</label>
+              <select id="mfr-select" onchange="onManufacturerChange()" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+              <p id="mfr-status-note" class="text-xs text-slate-500 mt-1"></p>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">크롤링 모드</label>
+              <select id="crawl-mode" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <option value="full">전체 상세 크롤링 (모델·출시연도·스펙·USP·매뉴얼·가격)</option>
+                <option value="price_only">주간 가격 업데이트 (초고속 가격 수집 · 날짜별 이력 누적)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Category Selection Controls -->
+          <div class="border-t border-slate-100 pt-3 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="text-xs font-semibold text-slate-700">
+                판매 가전 카테고리 (<span id="selected-cat-count" class="text-blue-600">0</span>개 선택됨)
+              </div>
+              <div class="flex gap-2 text-xs">
+                <button onclick="selectAllCategories(true)" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 font-medium">전체 선택</button>
+                <button onclick="selectAllCategories(false)" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 font-medium">선택 해제</button>
+                <button onclick="selectTvQuick()" class="px-2.5 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold">TV만 빠른 선택</button>
+              </div>
+            </div>
+            <div id="category-container" class="max-h-72 overflow-y-auto border border-slate-200 rounded-lg p-3 bg-slate-50 space-y-3">
+              <div class="text-xs text-slate-400">카테고리를 불러오는 중...</div>
+            </div>
+          </div>
+
+          <!-- Options & Start -->
+          <div class="border-t border-slate-100 pt-4 flex flex-wrap items-center justify-between gap-4">
+            <div class="flex flex-wrap items-center gap-4 text-xs text-slate-700">
+              <label class="flex items-center gap-1.5 cursor-pointer">
+                <input id="opt-manuals" type="checkbox" checked class="rounded text-blue-600" />
+                <span>제품 매뉴얼(PDF) 다운로드</span>
+              </label>
+              <label class="flex items-center gap-1.5 cursor-pointer">
+                <input id="opt-img-usp" type="checkbox" checked class="rounded text-blue-600" />
+                <span>그림(이미지) USP 텍스트·기능 OCR 분석</span>
+              </label>
+              <label class="flex items-center gap-1.5">
+                <span>최대 수집 제한(테스트용, 비우면 전체):</span>
+                <input id="opt-max-products" type="number" min="1" placeholder="전체" class="w-20 rounded border border-slate-300 px-2 py-1 text-xs" />
+              </label>
+            </div>
+            <button id="btn-start-crawl" onclick="startCrawl()" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-lg shadow-sm">
+              ▶ 선택 카테고리 크롤링 시작
+            </button>
+          </div>
+        </div>
+
+        <!-- Right: Live Job Monitor -->
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between space-y-4">
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="font-bold text-slate-900 text-base">2. 실시간 크롤링 상태</h2>
+              <button id="btn-cancel-job" onclick="cancelActiveJob()" class="hidden text-xs px-2.5 py-1 bg-rose-100 text-rose-700 hover:bg-rose-200 rounded font-semibold">중단</button>
+            </div>
+            <div id="active-job-summary" class="text-xs bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+              <div class="text-slate-500">실행 중인 작업이 없습니다. 왼쪽에서 카테고리를 선택하고 크롤링을 시작하세요.</div>
+            </div>
+            <div id="progress-wrap" class="hidden space-y-1">
+              <div class="flex justify-between text-xs text-slate-600">
+                <span id="progress-label">진행률</span>
+                <span id="progress-pct">0%</span>
+              </div>
+              <div class="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden">
+                <div id="progress-bar" class="bg-blue-600 h-2.5 rounded-full transition-all" style="width: 0%"></div>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs font-semibold text-slate-600 mb-1">실행 로그</div>
+              <div id="job-logs" class="log-box bg-slate-900 text-slate-100 rounded-lg p-3 h-56 overflow-y-auto whitespace-pre-wrap">대기 중...</div>
+            </div>
+          </div>
+
+          <div class="border-t border-slate-100 pt-3">
+            <div class="text-xs font-semibold text-slate-600 mb-2">최근 크롤링 이력</div>
+            <div id="recent-jobs" class="space-y-1.5 max-h-36 overflow-y-auto text-xs"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: PRODUCT DB BROWSER -->
+    <section id="tab-products" class="hidden space-y-4">
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex flex-wrap items-center gap-3">
+        <select id="filter-mfr" onchange="loadProducts()" class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white">
+          <option value="">전체 제조사</option>
+        </select>
+        <input id="filter-search" oninput="debounceProducts()" type="text" placeholder="모델명, 제품명, 스펙, USP 기능 검색..." class="flex-1 min-w-[220px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
+        <button onclick="loadProducts()" class="px-3.5 py-1.5 bg-slate-800 text-white text-sm rounded-lg hover:bg-slate-900">검색</button>
+        <button onclick="downloadExcelFiltered()" class="px-3.5 py-1.5 bg-emerald-600 text-white text-sm rounded-lg hover:bg-emerald-700">현재 필터 엑셀 저장</button>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex justify-between items-center text-xs text-slate-600">
+          <span>총 <strong id="product-total-count" class="text-slate-900">0</strong>개 제품 (행 클릭 시 스펙·USP·가격이력·매뉴얼 상세 보기)</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-100 text-slate-600 text-xs uppercase border-b border-slate-200">
+                <th class="py-2.5 px-3">제조사/카테고리</th>
+                <th class="py-2.5 px-3">모델코드 / 제품명</th>
+                <th class="py-2.5 px-3">출시연도</th>
+                <th class="py-2.5 px-3 text-right">정가</th>
+                <th class="py-2.5 px-3 text-right">판매/혜택가</th>
+                <th class="py-2.5 px-3">⭐ 주요 스펙 (한눈에 보기)</th>
+                <th class="py-2.5 px-3 text-center">전체스펙</th>
+                <th class="py-2.5 px-3 text-center">매뉴얼</th>
+                <th class="py-2.5 px-3">최종 업데이트</th>
+              </tr>
+            </thead>
+            <tbody id="products-tbody" class="divide-y divide-slate-100 text-xs">
+              <tr><td colspan="9" class="py-8 text-center text-slate-400">수집된 제품이 없습니다.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: WEEKLY SCHEDULES -->
+    <section id="tab-schedules" class="hidden space-y-6">
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+        <div>
+          <h2 class="font-bold text-slate-900 text-base">주간 자동 크롤링 &amp; 날짜별 가격 업데이트 스케줄</h2>
+          <p class="text-xs text-slate-500 mt-0.5">매주 지정된 요일/시각에 자동으로 최신 DB를 갱신하며, 가격 정보는 이전 날짜 데이터를 보존한 채 날짜별로 누적 저장됩니다.</p>
+        </div>
+
+        <div id="schedules-list" class="space-y-2.5"></div>
+
+        <!-- Add Schedule Form -->
+        <div class="border-t border-slate-200 pt-4 space-y-3">
+          <h3 class="text-sm font-bold text-slate-800">새 주간 스케줄 추가</h3>
+          <div class="grid grid-cols-1 md:grid-cols-6 gap-3 text-xs">
+            <input id="sch-name" type="text" placeholder="스케줄 이름 (예: LG 전체 주간 가격)" class="md:col-span-2 rounded-lg border border-slate-300 px-3 py-2" />
+            <select id="sch-mfr" class="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"></select>
+            <select id="sch-mode" class="rounded-lg border border-slate-300 px-2.5 py-2 bg-white">
+              <option value="price_only">주간 가격 업데이트</option>
+              <option value="full">전체 상세 DB 업데이트</option>
+            </select>
+            <select id="sch-day" class="rounded-lg border border-slate-300 px-2.5 py-2 bg-white">
+              <option value="mon">매주 월요일</option>
+              <option value="tue">매주 화요일</option>
+              <option value="wed">매주 수요일</option>
+              <option value="thu">매주 목요일</option>
+              <option value="fri">매주 금요일</option>
+              <option value="sat">매주 토요일</option>
+              <option value="sun">매주 일요일</option>
+            </select>
+            <div class="flex gap-1.5 items-center">
+              <input id="sch-hour" type="number" min="0" max="23" value="3" class="w-16 rounded-lg border border-slate-300 px-2 py-2" />
+              <span>시</span>
+              <input id="sch-min" type="number" min="0" max="59" value="0" class="w-16 rounded-lg border border-slate-300 px-2 py-2" />
+              <span>분</span>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <label class="flex items-center gap-2">
+              <span>대상 카테고리 ID (비우거나 <code>*</code> 입력 시 해당 제조사 전체 카테고리):</span>
+              <input id="sch-cats" type="text" value="*" class="w-56 rounded border border-slate-300 px-2.5 py-1.5" />
+            </label>
+            <button onclick="addSchedule()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg">+ 주간 스케줄 등록</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: SETTINGS -->
+    <section id="tab-settings" class="hidden">
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 max-w-2xl space-y-5">
+        <div>
+          <h2 class="font-bold text-slate-900 text-base">이미지 USP 분석 (OCR / Gemini AI) 및 기본 설정</h2>
+          <p class="text-xs text-slate-500 mt-1">
+            기본적으로 Windows 내장 한국어 OCR을 사용하여 API 키 없이도 PDP 이미지 속 제품 기능 설명을 무료로 자동 추출합니다.
+            Gemini API 키를 입력하면 이미지 내 도표·그래픽·기능 요약 정확도를 더욱 높일 수 있습니다.
+          </p>
+        </div>
+        <div class="space-y-3 text-sm">
+          <label class="flex items-center gap-2">
+            <input id="set-manuals" type="checkbox" class="rounded text-blue-600" />
+            <span>크롤링 시 제품 매뉴얼(PDF) 기본 자동 다운로드</span>
+          </label>
+          <label class="flex items-center gap-2">
+            <input id="set-img-usp" type="checkbox" class="rounded text-blue-600" />
+            <span>PDP 그림(이미지) USP 자동 텍스트/기능 추출 활성화</span>
+          </label>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">제품당 최대 이미지 USP 분석 개수</label>
+            <input id="set-max-imgs" type="number" min="1" max="60" value="25" class="w-28 rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">
+              Gemini API Key (선택 사항) — <span id="gemini-key-status" class="text-slate-400">미설정 (Windows 한국어 OCR 사용 중)</span>
+            </label>
+            <input id="set-gemini-key" type="password" placeholder="AIza... (비워두면 기존 설정 유지, 지우려면 공백 저장)" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div class="border-t border-slate-200 pt-4 space-y-3">
+            <h3 class="font-bold text-slate-900 text-sm">☁️ Google Drive 자동 저장 설정 (PC 대신 Drive 저장)</h3>
+            <label class="flex items-center gap-2">
+              <input id="set-gdrive-auto" type="checkbox" class="rounded text-blue-600" />
+              <span>크롤링 완료 시 Google Drive로 엑셀·DB·매뉴얼 자동 업로드</span>
+            </label>
+            <label class="flex items-center gap-2">
+              <input id="set-gdrive-cleanup" type="checkbox" class="rounded text-blue-600" />
+              <span>Google Drive 업로드 완료 후 PC 로컬 임시 파일(엑셀/매뉴얼) 자동 삭제</span>
+            </label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Google Drive 계정</label>
+                <input id="set-gdrive-account" type="text" value="ejson93@gmail.com" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">대상 Google Drive 폴더 ID</label>
+                <input id="set-gdrive-folder" type="text" value="1sjPwHlkL98I8pJUP4Rhj4Ml5F-vgoMYM" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
+              </div>
+            </div>
+          </div>
+        </div>
+        <button onclick="saveSettings()" class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg">설정 저장</button>
+        <span id="settings-msg" class="text-xs text-emerald-600 ml-2"></span>
+      </div>
+    </section>
+  </main>
+
+  <!-- PRODUCT DETAIL MODAL -->
+  <div id="detail-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-5xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div>
+          <h3 id="modal-title" class="font-bold text-lg text-slate-900"></h3>
+          <p id="modal-subtitle" class="text-xs text-slate-500"></p>
+        </div>
+        <button onclick="closeModal()" class="text-slate-500 hover:text-slate-900 text-2xl leading-none px-2">&times;</button>
+      </div>
+      <div id="modal-body" class="p-6 overflow-y-auto space-y-6 text-sm"></div>
+    </div>
+  </div>
+
+  <script>
+    let manufacturers = [];
+    let currentCategories = [];
+    let activeJobId = null;
+    let pollTimer = null;
+    let searchTimeout = null;
+
+    const DAY_KO = { mon: '월요일', tue: '화요일', wed: '수요일', thu: '목요일', fri: '금요일', sat: '토요일', sun: '일요일' };
+
+    function fmtWon(v) {
+      if (v === null || v === undefined || v === '') return '-';
+      return Number(v).toLocaleString('ko-KR') + '원';
+    }
+
+    function esc(s) {
+      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function switchTab(name) {
+      ['crawl', 'products', 'schedules', 'settings'].forEach(t => {
+        document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+        const btn = document.getElementById('tab-btn-' + t);
+        btn.classList.toggle('tab-active', t === name);
+        btn.classList.toggle('text-slate-600', t !== name);
+      });
+      if (name === 'products') loadProducts();
+      if (name === 'schedules') loadSchedules();
+      if (name === 'settings') loadSettings();
+    }
+
+    async function init() {
+      const mRes = await fetch('/api/manufacturers').then(r => r.json());
+      manufacturers = mRes.manufacturers;
+
+      const mSel = document.getElementById('mfr-select');
+      const fSel = document.getElementById('filter-mfr');
+      const sSel = document.getElementById('sch-mfr');
+
+      mSel.innerHTML = '';
+      sSel.innerHTML = '';
+      fSel.innerHTML = '<option value="">전체 제조사</option>';
+
+      manufacturers.forEach(m => {
+        const badge = m.implemented ? ' [크롤링 가능]' : ' [2단계 예정]';
+        mSel.innerHTML += `<option value="${m.id}">${esc(m.name)}${badge}</option>`;
+        sSel.innerHTML += `<option value="${m.id}">${esc(m.name)}</option>`;
+        fSel.innerHTML += `<option value="${m.id}">${esc(m.name)}</option>`;
+      });
+
+      await onManufacturerChange();
+      await refreshStats();
+      await loadRecentJobs();
+      await loadSettings();
+    }
+
+    async function onManufacturerChange() {
+      const mfrId = document.getElementById('mfr-select').value;
+      const m = manufacturers.find(x => x.id === mfrId);
+      const noteEl = document.getElementById('mfr-status-note');
+      const btn = document.getElementById('btn-start-crawl');
+      if (m) {
+        noteEl.textContent = `${m.site_url} — ${m.status_note}`;
+        btn.disabled = !m.implemented;
+        btn.classList.toggle('opacity-50', !m.implemented);
+        btn.classList.toggle('cursor-not-allowed', !m.implemented);
+      }
+      await loadCategories(false);
+    }
+
+    async function loadCategories(forceRefresh) {
+      const mfrId = document.getElementById('mfr-select').value;
+      const container = document.getElementById('category-container');
+      container.innerHTML = '<div class="text-xs text-slate-400">카테고리 목록 불러오는 중...</div>';
+      const data = await fetch(`/api/manufacturers/${mfrId}/categories?refresh=${forceRefresh}`).then(r => r.json());
+      currentCategories = data.categories || [];
+
+      // Group by super category
+      const groups = {};
+      currentCategories.forEach(c => {
+        const g = c.group || '전체 가전';
+        if (!groups[g]) groups[g] = [];
+        groups[g].push(c);
+      });
+
+      let html = '';
+      Object.entries(groups).forEach(([grp, list]) => {
+        html += `<div class="space-y-1.5">
+          <div class="text-xs font-bold text-slate-700 bg-slate-200/70 px-2 py-1 rounded">${esc(grp)} (${list.length})</div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5 px-1">`;
+        list.forEach(c => {
+          const defaultChecked = (mfrId === 'lg' && c.id === 'CT50000025') ? 'checked' : '';
+          html += `<label class="flex items-center gap-1.5 text-xs bg-white border border-slate-200 rounded px-2 py-1.5 hover:border-blue-400 cursor-pointer">
+            <input type="checkbox" class="cat-checkbox rounded text-blue-600" value="${esc(c.id)}" onchange="updateCatCount()" ${defaultChecked} />
+            <span class="truncate" title="${esc(c.name)}">${esc(c.name)}</span>
+          </label>`;
+        });
+        html += `</div></div>`;
+      });
+      container.innerHTML = html || '<div class="text-xs text-slate-400">카테고리가 없습니다.</div>';
+      updateCatCount();
+    }
+
+    function updateCatCount() {
+      const cnt = document.querySelectorAll('.cat-checkbox:checked').length;
+      document.getElementById('selected-cat-count').textContent = cnt;
+    }
+
+    function selectAllCategories(checked) {
+      document.querySelectorAll('.cat-checkbox').forEach(cb => cb.checked = checked);
+      updateCatCount();
+    }
+
+    function selectTvQuick() {
+      document.querySelectorAll('.cat-checkbox').forEach(cb => {
+        cb.checked = (cb.value === 'CT50000025' || cb.value === 'tv');
+      });
+      updateCatCount();
+    }
+
+    async function startCrawl() {
+      const mfrId = document.getElementById('mfr-select').value;
+      const cats = Array.from(document.querySelectorAll('.cat-checkbox:checked')).map(c => c.value);
+      if (cats.length === 0) {
+        alert('크롤링할 카테고리를 1개 이상 선택하세요.');
+        return;
+      }
+      const mode = document.getElementById('crawl-mode').value;
+      const maxVal = document.getElementById('opt-max-products').value;
+      const body = {
+        manufacturer: mfrId,
+        category_ids: cats,
+        mode,
+        download_manuals: document.getElementById('opt-manuals').checked,
+        extract_image_usp: document.getElementById('opt-img-usp').checked,
+        max_products: maxVal ? parseInt(maxVal, 10) : null,
+      };
+      const resp = await fetch('/api/crawl', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!resp.ok) {
+        const err = await resp.json();
+        alert(err.detail || '크롤링 시작 실패');
+        return;
+      }
+      const data = await resp.json();
+      activeJobId = data.job_id;
+      startPollingJob(activeJobId);
+    }
+
+    function startPollingJob(jobId) {
+      if (pollTimer) clearInterval(pollTimer);
+      pollJobOnce(jobId);
+      pollTimer = setInterval(() => pollJobOnce(jobId), 1500);
+    }
+
+    async function pollJobOnce(jobId) {
+      const job = await fetch(`/api/jobs/${jobId}`).then(r => r.json());
+      const sumEl = document.getElementById('active-job-summary');
+      const statusColors = {
+        running: 'text-blue-700 bg-blue-50 border-blue-200',
+        completed: 'text-emerald-700 bg-emerald-50 border-emerald-200',
+        failed: 'text-rose-700 bg-rose-50 border-rose-200',
+        cancelled: 'text-amber-700 bg-amber-50 border-amber-200',
+      };
+      sumEl.className = 'text-xs rounded-lg p-3 space-y-1 border ' + (statusColors[job.status] || 'bg-slate-50 border-slate-200');
+      sumEl.innerHTML = `
+        <div class="flex justify-between font-bold">
+          <span>작업 #${job.id} (${esc(job.manufacturer_name)})</span>
+          <span>${esc(job.status.toUpperCase())}</span>
+        </div>
+        <div>${esc(job.progress_message || '')}</div>
+        <div class="text-[11px] opacity-80">처리: ${job.processed_products} / ${job.total_products || '?'}개 | 매뉴얼: ${job.manuals_downloaded}건</div>
+      `;
+
+      const progWrap = document.getElementById('progress-wrap');
+      const cancelBtn = document.getElementById('btn-cancel-job');
+      if (job.total_products > 0) {
+        progWrap.classList.remove('hidden');
+        const pct = Math.min(100, Math.round((job.processed_products / job.total_products) * 100));
+        document.getElementById('progress-bar').style.width = pct + '%';
+        document.getElementById('progress-pct').textContent = `${pct}% (${job.processed_products}/${job.total_products})`;
+      }
+      cancelBtn.classList.toggle('hidden', job.status !== 'running');
+
+      const logEl = document.getElementById('job-logs');
+      logEl.textContent = (job.logs || []).join('\n') || '로그 대기 중...';
+      logEl.scrollTop = logEl.scrollHeight;
+
+      if (job.status !== 'running') {
+        clearInterval(pollTimer);
+        pollTimer = null;
+        await refreshStats();
+        await loadRecentJobs();
+      }
+    }
+
+    async function cancelActiveJob() {
+      if (!activeJobId) return;
+      await fetch(`/api/jobs/${activeJobId}/cancel`, { method: 'POST' });
+    }
+
+    async function loadRecentJobs() {
+      const data = await fetch('/api/jobs?limit=10').then(r => r.json());
+      const box = document.getElementById('recent-jobs');
+      if (!data.jobs || data.jobs.length === 0) {
+        box.innerHTML = '<div class="text-slate-400">최근 작업 이력이 없습니다.</div>';
+        return;
+      }
+      box.innerHTML = data.jobs.map(j => `
+        <div onclick="activeJobId=${j.id}; startPollingJob(${j.id})" class="p-2 rounded border border-slate-200 hover:bg-slate-50 cursor-pointer flex justify-between items-center">
+          <div>
+            <span class="font-semibold">#${j.id} ${esc(j.manufacturer_name)}</span>
+            <span class="text-slate-500 ml-1">(${j.processed_products}개)</span>
+          </div>
+          <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${j.status==='completed'?'bg-emerald-100 text-emerald-700':j.status==='running'?'bg-blue-100 text-blue-700':'bg-slate-200 text-slate-700'}">${esc(j.status)}</span>
+        </div>
+      `).join('');
+
+      const running = data.jobs.find(j => j.is_live);
+      if (running && !pollTimer) {
+        activeJobId = running.id;
+        startPollingJob(running.id);
+      }
+    }
+
+    async function refreshStats() {
+      const s = await fetch('/api/stats').then(r => r.json());
+      document.getElementById('kpi-products').textContent = (s.total_products || 0).toLocaleString();
+      document.getElementById('kpi-usps').textContent = (s.total_usps || 0).toLocaleString();
+      document.getElementById('kpi-manuals').textContent = (s.total_manuals || 0).toLocaleString();
+      document.getElementById('kpi-prices').textContent = (s.total_price_points || 0).toLocaleString();
+    }
+
+    function debounceProducts() {
+      clearTimeout(searchTimeout);
+      searchTimeout = setTimeout(loadProducts, 300);
+    }
+
+    async function loadProducts() {
+      const mfr = document.getElementById('filter-mfr').value;
+      const q = document.getElementById('filter-search').value;
+      const params = new URLSearchParams();
+      if (mfr) params.set('manufacturer', mfr);
+      if (q) params.set('search', q);
+      params.set('limit', '500');
+
+      const data = await fetch('/api/products?' + params.toString()).then(r => r.json());
+      document.getElementById('product-total-count').textContent = data.total;
+      const tbody = document.getElementById('products-tbody');
+
+      if (!data.items || data.items.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="9" class="py-10 text-center text-slate-400">조건에 맞는 제품이 없습니다.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = data.items.map(p => {
+        const specCount = Object.keys(p.specs || {}).length;
+        const ks = p.key_specs || {};
+        const badgeOrder = ['화면 크기', '디스플레이 종류', '해상도', '주사율', '화질 프로세서', '스피커 출력', '스피커 채널', '운영체제', '에너지효율등급', '용량'];
+        const ksEntries = [];
+        badgeOrder.forEach(k => { if (ks[k]) ksEntries.push([k, ks[k]]); });
+        Object.entries(ks).forEach(([k, v]) => {
+          if (k !== '출시년월' && !badgeOrder.includes(k) && ksEntries.length < 7) ksEntries.push([k, v]);
+        });
+        const ksHtml = ksEntries.length > 0
+          ? `<div class="flex flex-wrap gap-1 max-w-md">` + ksEntries.slice(0, 6).map(([k, v]) =>
+              `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px]"><strong class="text-slate-500 font-medium">${esc(k)}:</strong> <span class="text-slate-800 font-semibold">${esc(String(v).slice(0, 26))}</span></span>`
+            ).join('') + `</div>`
+          : `<span class="text-slate-400">상세 크롤링 필요</span>`;
+
+        return `
+          <tr onclick="openProductDetail(${p.id})" class="hover:bg-blue-50/50 cursor-pointer">
+            <td class="py-2.5 px-3 whitespace-nowrap">
+              <div class="font-semibold text-slate-800">${esc(p.manufacturer_name)}</div>
+              <div class="text-[11px] text-slate-500">${esc(p.category_name)}</div>
+            </td>
+            <td class="py-2.5 px-3">
+              <div class="flex items-center gap-2.5">
+                ${p.image_url ? `<img src="${esc(p.image_url)}" class="w-10 h-10 object-contain rounded border border-slate-100 bg-white shrink-0" />` : ''}
+                <div>
+                  <div class="font-bold text-blue-700">${esc(p.model_code)}</div>
+                  <div class="text-slate-700">${esc(p.model_name)}</div>
+                </div>
+              </div>
+            </td>
+            <td class="py-2.5 px-3 whitespace-nowrap font-medium">${esc(p.release_date_raw || p.release_year || '-')}</td>
+            <td class="py-2.5 px-3 text-right text-slate-500 whitespace-nowrap">${fmtWon(p.original_price)}</td>
+            <td class="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap">
+              ${fmtWon(p.sale_price)}
+              ${p.price_note ? `<div class="text-[10px] font-normal text-blue-600">${esc(p.price_note)}</div>` : ''}
+            </td>
+            <td class="py-2.5 px-3">${ksHtml}</td>
+            <td class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded font-semibold ${specCount > 10 ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'}">${specCount}</span></td>
+            <td class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded ${p.manual_count>0?'bg-emerald-100 text-emerald-700':'bg-slate-100 text-slate-400'}">${p.manual_count}</span></td>
+            <td class="py-2.5 px-3 whitespace-nowrap text-[11px] text-slate-500">${esc(p.last_updated_at)}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function openProductDetail(pid) {
+      const p = await fetch(`/api/products/${pid}`).then(r => r.json());
+      document.getElementById('modal-title').textContent = `${p.model_name || p.model_code} (${p.model_code})`;
+      document.getElementById('modal-subtitle').textContent = `${p.manufacturer_name} · ${p.category_name} · 출시: ${p.release_date_raw || p.release_year || '미상'} · 정가 ${fmtWon(p.original_price)} / 판매·혜택가 ${fmtWon(p.sale_price)}`;
+
+      const keySpecCards = Object.entries(p.key_specs || {}).map(([k, v]) => `
+        <div class="bg-white border border-blue-100 rounded-lg p-2.5 shadow-xs">
+          <div class="text-[11px] font-semibold text-blue-600">${esc(k)}</div>
+          <div class="text-xs font-bold text-slate-900 mt-0.5 break-words">${esc(v)}</div>
+        </div>
+      `).join('');
+
+      const specGroups = p.spec_groups || {};
+      const groupEntries = Object.entries(specGroups).filter(([, obj]) => obj && Object.keys(obj).length > 0);
+      const groupedSpecsHtml = groupEntries.length > 0
+        ? groupEntries.map(([gName, kv]) => `
+            <div class="border border-slate-200 rounded-lg overflow-hidden">
+              <div class="px-3 py-1.5 bg-slate-100 font-bold text-slate-800 text-xs border-b border-slate-200">${esc(gName)} (${Object.keys(kv).length})</div>
+              <table class="w-full text-xs">
+                <tbody>
+                  ${Object.entries(kv).map(([k, v]) => `
+                    <tr class="border-b border-slate-100 last:border-0">
+                      <th class="py-1.5 px-3 bg-slate-50/70 text-slate-600 font-semibold w-1/3 text-left align-top">${esc(k)}</th>
+                      <td class="py-1.5 px-3 text-slate-800">${esc(v)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          `).join('')
+        : `<div class="border border-slate-200 rounded-lg overflow-hidden text-xs">
+            <table class="w-full"><tbody>${Object.entries(p.specs || {}).map(([k, v]) => `
+              <tr class="border-b border-slate-100">
+                <th class="py-1.5 px-3 bg-slate-50 text-slate-600 font-semibold w-1/3 text-left">${esc(k)}</th>
+                <td class="py-1.5 px-3 text-slate-800">${esc(v)}</td>
+              </tr>
+            `).join('') || '<tr><td class="p-3 text-slate-400">스펙 정보 없음</td></tr>'}</tbody></table>
+          </div>`;
+
+      const priceRows = (p.price_history || []).map(ph => `
+        <tr class="border-b border-slate-100">
+          <td class="py-1.5 px-3 font-semibold">${esc(ph.recorded_date)}</td>
+          <td class="py-1.5 px-3 text-right">${fmtWon(ph.original_price)}</td>
+          <td class="py-1.5 px-3 text-right font-bold text-blue-700">${fmtWon(ph.sale_price)}</td>
+          <td class="py-1.5 px-3 text-slate-500">${esc(ph.price_note || '')}</td>
+        </tr>
+      `).join('');
+
+      const manualRows = (p.manuals || []).map(m => `
+        <div class="flex items-center justify-between p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs">
+          <div>
+            <div class="font-semibold text-slate-800">${esc(m.title)}</div>
+            <div class="text-slate-500">${esc(m.file_type)} · ${esc(m.language)} ${m.file_size ? '· ' + (m.file_size/1024).toFixed(1) + ' KB' : ''}</div>
+          </div>
+          <div class="flex gap-2">
+            ${m.local_path ? `<a href="/api/manuals/${m.id}/download" class="px-3 py-1 bg-emerald-600 text-white rounded font-semibold hover:bg-emerald-700">로컬 PDF 다운로드</a>` : ''}
+            <a href="${esc(m.source_url)}" target="_blank" class="px-3 py-1 bg-white border border-slate-300 rounded hover:bg-slate-100">원본 링크</a>
+          </div>
+        </div>
+      `).join('');
+
+      const typeBadge = {
+        text: '<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 text-[10px] font-bold">텍스트 USP</span>',
+        image_ocr: '<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] font-bold">이미지 OCR</span>',
+        image_ai: '<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold">이미지 AI분석</span>',
+      };
+
+      const uspBlocks = (p.usps || []).map(u => `
+        <div class="p-3 rounded-lg border border-slate-200 bg-white space-y-1.5">
+          <div class="flex items-center gap-2">
+            ${typeBadge[u.usp_type] || ''}
+            <span class="font-bold text-slate-900">${esc(u.feature_title || '기능 설명')}</span>
+          </div>
+          <div class="text-xs text-slate-700 whitespace-pre-line leading-relaxed">${esc(u.feature_description)}</div>
+          ${u.image_url ? `<a href="${esc(u.image_url)}" target="_blank" class="text-[11px] text-blue-600 hover:underline break-all">원본 이미지 보기</a>` : ''}
+        </div>
+      `).join('');
+
+      document.getElementById('modal-body').innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-3 bg-blue-50/60 border border-blue-100 rounded-xl p-4">
+          <div class="flex items-center gap-4">
+            ${p.image_url ? `<img src="${esc(p.image_url)}" class="w-16 h-16 object-contain bg-white rounded-lg border p-1" />` : ''}
+            <div class="text-xs space-y-1">
+              <div><strong>모델명:</strong> ${esc(p.model_code)}</div>
+              <div><strong>출시연도/년월:</strong> ${esc(p.release_date_raw || p.release_year || '-')}</div>
+              <div><strong>현재 가격:</strong> 정가 ${fmtWon(p.original_price)} → <span class="text-blue-700 font-bold">${fmtWon(p.sale_price)}</span> (${esc(p.price_note || '')})</div>
+            </div>
+          </div>
+          ${p.pdp_url ? `<a href="${esc(p.pdp_url)}" target="_blank" class="px-3.5 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg text-xs font-semibold hover:bg-blue-50">공식 PDP 페이지 열기 ↗</a>` : ''}
+        </div>
+
+        ${keySpecCards ? `
+        <div class="space-y-2 bg-slate-50 border border-slate-200 rounded-xl p-4">
+          <h4 class="font-bold text-slate-900">⭐ 주요 스펙 (Key Specs)</h4>
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">${keySpecCards}</div>
+        </div>
+        ` : ''}
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="space-y-2">
+            <h4 class="font-bold text-slate-900">📈 날짜별 가격 변동 이력 (${(p.price_history||[]).length}건)</h4>
+            <div class="border border-slate-200 rounded-lg overflow-hidden text-xs">
+              <table class="w-full">
+                <thead class="bg-slate-100 text-slate-600"><tr><th class="py-1.5 px-3 text-left">날짜</th><th class="py-1.5 px-3 text-right">정가</th><th class="py-1.5 px-3 text-right">판매/혜택가</th><th class="py-1.5 px-3 text-left">비고</th></tr></thead>
+                <tbody>${priceRows || '<tr><td colspan="4" class="p-3 text-center text-slate-400">가격 이력 없음</td></tr>'}</tbody>
+              </table>
+            </div>
+          </div>
+          <div class="space-y-2">
+            <h4 class="font-bold text-slate-900">📘 제품 매뉴얼 (${(p.manuals||[]).length}건)</h4>
+            <div class="space-y-2">${manualRows || '<div class="text-xs text-slate-400">등록된 매뉴얼 없음</div>'}</div>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <h4 class="font-bold text-slate-900">✨ 제품 USP 및 기능 상세 — 텍스트 + 이미지 OCR (${(p.usps||[]).length}개 항목)</h4>
+          <div class="space-y-2 max-h-96 overflow-y-auto pr-1">${uspBlocks || '<div class="text-xs text-slate-400">추출된 USP 정보 없음</div>'}</div>
+        </div>
+
+        <div class="space-y-2">
+          <h4 class="font-bold text-slate-900">📋 전체 제품 스펙 — 카테고리별 상세 (${Object.keys(p.specs||{}).length}개 항목)</h4>
+          <div class="space-y-3 max-h-[28rem] overflow-y-auto pr-1">${groupedSpecsHtml}</div>
+        </div>
+      `;
+
+      document.getElementById('detail-modal').classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('detail-modal').classList.add('hidden');
+    }
+
+    function downloadExcel() {
+      window.location.href = '/api/export/excel';
+    }
+
+    function downloadExcelFiltered() {
+      const mfr = document.getElementById('filter-mfr').value;
+      const qs = mfr ? `?manufacturer=${encodeURIComponent(mfr)}` : '';
+      window.location.href = '/api/export/excel' + qs;
+    }
+
+    // --- Schedules ---
+    async function loadSchedules() {
+      const data = await fetch('/api/schedules').then(r => r.json());
+      const box = document.getElementById('schedules-list');
+      if (!data.schedules || data.schedules.length === 0) {
+        box.innerHTML = '<div class="text-xs text-slate-400">등록된 주간 스케줄이 없습니다.</div>';
+        return;
+      }
+      box.innerHTML = data.schedules.map(s => `
+        <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div class="space-y-0.5">
+            <div class="font-bold text-slate-900 text-sm flex items-center gap-2">
+              <span>${esc(s.name)}</span>
+              <span class="px-2 py-0.5 rounded text-[10px] ${s.mode==='price_only'?'bg-amber-100 text-amber-800':'bg-blue-100 text-blue-800'}">
+                ${s.mode==='price_only'?'매주 가격 업데이트':'전체 DB 업데이트'}
+              </span>
+            </div>
+            <div class="text-slate-600">
+              ${esc(s.manufacturer_name)} | 카테고리: <code>${esc((s.categories||[]).join(', '))}</code> |
+              매주 ${DAY_KO[s.day_of_week] || s.day_of_week} ${String(s.hour).padStart(2,'0')}:${String(s.minute).padStart(2,'0')}
+            </div>
+            <div class="text-[11px] text-slate-500">다음 예정 실행: ${esc(s.next_run_at || '-')} | 마지막 실행: ${esc(s.last_run_at || '없음')}</div>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="runScheduleNow(${s.id})" class="px-2.5 py-1.5 bg-white border border-slate-300 rounded hover:bg-slate-100 font-medium">지금 실행</button>
+            <button onclick="toggleSchedule(${s.id}, ${!s.enabled})" class="px-3 py-1.5 rounded font-semibold ${s.enabled?'bg-emerald-600 text-white':'bg-slate-300 text-slate-700'}">
+              ${s.enabled ? '활성화됨' : '비활성화'}
+            </button>
+            <button onclick="deleteSchedule(${s.id})" class="px-2.5 py-1.5 bg-rose-50 text-rose-600 rounded hover:bg-rose-100">삭제</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function addSchedule() {
+      const name = document.getElementById('sch-name').value.trim();
+      if (!name) { alert('스케줄 이름을 입력하세요.'); return; }
+      const catsRaw = document.getElementById('sch-cats').value.trim();
+      const cats = catsRaw ? catsRaw.split(',').map(x => x.trim()).filter(Boolean) : ['*'];
+      await fetch('/api/schedules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          manufacturer: document.getElementById('sch-mfr').value,
+          categories: cats,
+          mode: document.getElementById('sch-mode').value,
+          day_of_week: document.getElementById('sch-day').value,
+          hour: parseInt(document.getElementById('sch-hour').value, 10) || 3,
+          minute: parseInt(document.getElementById('sch-min').value, 10) || 0,
+          enabled: true,
+        }),
+      });
+      document.getElementById('sch-name').value = '';
+      await loadSchedules();
+    }
+
+    async function toggleSchedule(id, enabled) {
+      await fetch(`/api/schedules/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      await loadSchedules();
+    }
+
+    async function deleteSchedule(id) {
+      if (!confirm('이 주간 스케줄을 삭제할까요?')) return;
+      await fetch(`/api/schedules/${id}`, { method: 'DELETE' });
+      await loadSchedules();
+    }
+
+    async function runScheduleNow(id) {
+      const resp = await fetch(`/api/schedules/${id}/run-now`, { method: 'POST' });
+      if (!resp.ok) {
+        const err = await resp.json();
+        alert(err.detail || '실행 실패');
+        return;
+      }
+      const d = await resp.json();
+      activeJobId = d.job_id;
+      switchTab('crawl');
+      startPollingJob(d.job_id);
+    }
+
+    // --- Settings ---
+    async function loadSettings() {
+      const s = await fetch('/api/settings').then(r => r.json());
+      document.getElementById('set-manuals').checked = s.download_manuals;
+      document.getElementById('set-img-usp').checked = s.extract_image_usp;
+      document.getElementById('set-max-imgs').value = s.max_usp_images_per_product;
+      document.getElementById('set-gdrive-auto').checked = s.gdrive_auto_upload;
+      document.getElementById('set-gdrive-cleanup').checked = s.gdrive_cleanup_local;
+      document.getElementById('set-gdrive-account').value = s.gdrive_account || 'ejson93@gmail.com';
+      document.getElementById('set-gdrive-folder').value = s.gdrive_folder_id || '1sjPwHlkL98I8pJUP4Rhj4Ml5F-vgoMYM';
+      document.getElementById('gemini-key-status').textContent = s.gemini_api_key_set
+        ? '설정됨 (Gemini Vision AI 활성화)'
+        : '미설정 (Windows 한국어 OCR 사용 중)';
+    }
+
+    async function saveSettings() {
+      const keyVal = document.getElementById('set-gemini-key').value;
+      const body = {
+        download_manuals: document.getElementById('set-manuals').checked,
+        extract_image_usp: document.getElementById('set-img-usp').checked,
+        max_usp_images_per_product: parseInt(document.getElementById('set-max-imgs').value, 10) || 25,
+        gdrive_auto_upload: document.getElementById('set-gdrive-auto').checked,
+        gdrive_cleanup_local: document.getElementById('set-gdrive-cleanup').checked,
+        gdrive_account: document.getElementById('set-gdrive-account').value.trim(),
+        gdrive_folder_id: document.getElementById('set-gdrive-folder').value.trim(),
+      };
+      if (keyVal !== '') {
+        body.gemini_api_key = keyVal.trim();
+      }
+      await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      document.getElementById('set-gemini-key').value = '';
+      document.getElementById('settings-msg').textContent = '저장되었습니다!';
+      setTimeout(() => document.getElementById('settings-msg').textContent = '', 2500);
+      await loadSettings();
+    }
+
+    init();
+  </script>
+</body>
+</html>

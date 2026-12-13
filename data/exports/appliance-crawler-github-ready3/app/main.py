@@ -1,0 +1,333 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from app.config import MANUALS_DIR, TEMPLATES_DIR, USP_IMAGES_DIR
+from app.crawlers.registry import get_crawler, list_manufacturers
+from app.database import (
+    create_schedule,
+    delete_schedule,
+    get_conn,
+    get_dashboard_stats,
+    get_job,
+    get_product_detail,
+    get_settings,
+    init_db,
+    list_jobs,
+    list_schedules,
+    query_products,
+    toggle_schedule,
+    update_settings,
+)
+from app.exporter import export_to_excel
+from app.job_runner import job_manager
+from app.scheduler import weekly_scheduler
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    weekly_scheduler.start()
+    yield
+    weekly_scheduler.shutdown()
+
+
+app = FastAPI(title="가전제품 정보 크롤러", version="1.0.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.mount("/files/manuals", StaticFiles(directory=str(MANUALS_DIR)), name="manuals")
+app.mount("/files/usp_images", StaticFiles(directory=str(USP_IMAGES_DIR)), name="usp_images")
+
+
+# --- Request models ---
+
+class StartCrawlRequest(BaseModel):
+    manufacturer: str
+    category_ids: list[str]
+    mode: str = "full"  # 'full' or 'price_only'
+    download_manuals: Optional[bool] = None
+    extract_image_usp: Optional[bool] = None
+    max_products: Optional[int] = None
+
+
+class CreateScheduleRequest(BaseModel):
+    name: str
+    manufacturer: str
+    categories: list[str]
+    mode: str = "price_only"  # 'full' or 'price_only'
+    day_of_week: str = "mon"  # mon, tue, wed, thu, fri, sat, sun
+    hour: int = 3
+    minute: int = 0
+    enabled: bool = True
+
+
+class ToggleScheduleRequest(BaseModel):
+    enabled: bool
+
+
+class UpdateSettingsRequest(BaseModel):
+    download_manuals: Optional[bool] = None
+    extract_image_usp: Optional[bool] = None
+    gemini_api_key: Optional[str] = None
+    max_usp_images_per_product: Optional[int] = None
+
+
+# --- UI ---
+
+@app.get("/", response_class=HTMLResponse)
+async def index():
+    html_path = TEMPLATES_DIR / "index.html"
+    return HTMLResponse(html_path.read_text(encoding="utf-8"))
+
+
+# --- Manufacturers & Categories ---
+
+@app.get("/api/manufacturers")
+async def api_manufacturers():
+    return {"manufacturers": list_manufacturers()}
+
+
+@app.get("/api/manufacturers/{manufacturer_id}/categories")
+async def api_categories(manufacturer_id: str, refresh: bool = False):
+    crawler = get_crawler(manufacturer_id)
+    if not crawler:
+        raise HTTPException(status_code=404, detail="제조사를 찾을 수 없습니다.")
+    cats = await crawler.get_categories(force_refresh=refresh)
+    return {
+        "manufacturer": crawler.manufacturer_id,
+        "manufacturer_name": crawler.manufacturer_name,
+        "implemented": crawler.implemented,
+        "status_note": crawler.status_note,
+        "categories": [
+            {
+                "id": c.id,
+                "name": c.name,
+                "group": c.group,
+                "url": c.url,
+            }
+            for c in cats
+        ],
+    }
+
+
+# --- Crawl Jobs ---
+
+@app.post("/api/crawl")
+async def api_start_crawl(req: StartCrawlRequest):
+    crawler = get_crawler(req.manufacturer)
+    if not crawler:
+        raise HTTPException(status_code=404, detail="제조사를 찾을 수 없습니다.")
+    if not crawler.implemented:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{crawler.manufacturer_name} 크롤러는 2단계 확장 예정입니다. 현재 LG전자 크롤러가 완전히 활성화되어 있습니다.",
+        )
+    if not req.category_ids:
+        raise HTTPException(status_code=400, detail="크롤링할 제품 카테고리를 1개 이상 선택하세요.")
+
+    job_type = "manual_price" if req.mode == "price_only" else "manual_full"
+    job_id = await job_manager.start_crawl_job(
+        manufacturer=req.manufacturer,
+        category_ids=req.category_ids,
+        mode=req.mode,
+        job_type=job_type,
+        download_manuals=req.download_manuals,
+        extract_image_usp=req.extract_image_usp,
+        max_products=req.max_products,
+    )
+    return {"job_id": job_id, "status": "running"}
+
+
+@app.get("/api/jobs")
+async def api_list_jobs(limit: int = 20):
+    jobs = list_jobs(limit=limit)
+    for j in jobs:
+        j["is_live"] = job_manager.is_running(j["id"])
+    return {"jobs": jobs}
+
+
+@app.get("/api/jobs/{job_id}")
+async def api_get_job(job_id: int):
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
+    job["is_live"] = job_manager.is_running(job_id)
+    return job
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+async def api_cancel_job(job_id: int):
+    cancelled = job_manager.cancel_job(job_id)
+    return {"job_id": job_id, "cancel_requested": cancelled}
+
+
+# --- Dashboard & Products ---
+
+@app.get("/api/stats")
+async def api_stats():
+    return get_dashboard_stats()
+
+
+@app.get("/api/products")
+async def api_products(
+    manufacturer: Optional[str] = None,
+    category_id: Optional[str] = None,
+    search: Optional[str] = None,
+    limit: int = Query(default=200, le=2000),
+    offset: int = 0,
+):
+    return query_products(
+        manufacturer=manufacturer or None,
+        category_id=category_id or None,
+        search=search or None,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.get("/api/products/{product_id}")
+async def api_product_detail(product_id: int):
+    detail = get_product_detail(product_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="제품을 찾을 수 없습니다.")
+    return detail
+
+
+@app.get("/api/manuals/{manual_id}/download")
+async def api_download_manual(manual_id: int):
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM product_manuals WHERE id = ?", (manual_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="매뉴얼을 찾을 수 없습니다.")
+    local_path = Path(row["local_path"] or "")
+    if not local_path.exists():
+        raise HTTPException(status_code=404, detail="로컬 매뉴얼 파일이 존재하지 않습니다.")
+    return FileResponse(
+        path=str(local_path),
+        filename=local_path.name,
+        media_type="application/pdf",
+    )
+
+
+# --- Excel Export ---
+
+@app.get("/api/export/excel")
+async def api_export_excel(
+    manufacturer: Optional[str] = None,
+    category_id: Optional[str] = None,
+):
+    out_path = export_to_excel(
+        manufacturer=manufacturer or None,
+        category_id=category_id or None,
+    )
+    return FileResponse(
+        path=str(out_path),
+        filename=out_path.name,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+# --- Weekly Schedules ---
+
+@app.get("/api/schedules")
+async def api_list_schedules():
+    schedules = list_schedules()
+    next_runs = weekly_scheduler.get_next_runs()
+    for s in schedules:
+        s["next_run_at"] = next_runs.get(s["id"], "-")
+    return {"schedules": schedules}
+
+
+@app.post("/api/schedules")
+async def api_create_schedule(req: CreateScheduleRequest):
+    crawler = get_crawler(req.manufacturer)
+    if not crawler:
+        raise HTTPException(status_code=404, detail="제조사를 찾을 수 없습니다.")
+    sid = create_schedule(
+        name=req.name,
+        manufacturer=crawler.manufacturer_id,
+        manufacturer_name=crawler.manufacturer_name,
+        categories=req.categories or ["*"],
+        mode=req.mode,
+        day_of_week=req.day_of_week,
+        hour=req.hour,
+        minute=req.minute,
+        enabled=req.enabled,
+    )
+    weekly_scheduler.sync_schedules()
+    return {"id": sid}
+
+
+@app.patch("/api/schedules/{schedule_id}")
+async def api_toggle_schedule(schedule_id: int, req: ToggleScheduleRequest):
+    toggle_schedule(schedule_id, req.enabled)
+    weekly_scheduler.sync_schedules()
+    return {"id": schedule_id, "enabled": req.enabled}
+
+
+@app.delete("/api/schedules/{schedule_id}")
+async def api_delete_schedule(schedule_id: int):
+    delete_schedule(schedule_id)
+    weekly_scheduler.sync_schedules()
+    return {"deleted": schedule_id}
+
+
+@app.post("/api/schedules/{schedule_id}/run-now")
+async def api_run_schedule_now(schedule_id: int):
+    scheds = {s["id"]: s for s in list_schedules()}
+    sched = scheds.get(schedule_id)
+    if not sched:
+        raise HTTPException(status_code=404, detail="스케줄을 찾을 수 없습니다.")
+    crawler = get_crawler(sched["manufacturer"])
+    if not crawler or not crawler.implemented:
+        raise HTTPException(status_code=400, detail="해당 제조사 크롤러는 아직 활성화되지 않았습니다.")
+    job_id = await job_manager.start_crawl_job(
+        manufacturer=sched["manufacturer"],
+        category_ids=sched["categories"],
+        mode=sched["mode"],
+        job_type="scheduled_price" if sched["mode"] == "price_only" else "scheduled_full",
+        schedule_id=schedule_id,
+    )
+    return {"job_id": job_id}
+
+
+# --- Settings ---
+
+@app.get("/api/settings")
+async def api_get_settings():
+    s = get_settings()
+    # Mask API key slightly in UI response while indicating presence
+    return {
+        "download_manuals": s.get("download_manuals", "true").lower() == "true",
+        "extract_image_usp": s.get("extract_image_usp", "true").lower() == "true",
+        "gemini_api_key_set": bool(s.get("gemini_api_key", "").strip()),
+        "max_usp_images_per_product": int(s.get("max_usp_images_per_product", "25")),
+    }
+
+
+@app.put("/api/settings")
+async def api_update_settings(req: UpdateSettingsRequest):
+    updates = {}
+    if req.download_manuals is not None:
+        updates["download_manuals"] = req.download_manuals
+    if req.extract_image_usp is not None:
+        updates["extract_image_usp"] = req.extract_image_usp
+    if req.gemini_api_key is not None:
+        updates["gemini_api_key"] = req.gemini_api_key.strip()
+    if req.max_usp_images_per_product is not None:
+        updates["max_usp_images_per_product"] = max(1, min(60, req.max_usp_images_per_product))
+    update_settings(updates)
+    return await api_get_settings()

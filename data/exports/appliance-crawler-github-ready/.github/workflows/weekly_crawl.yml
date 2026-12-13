@@ -1,0 +1,108 @@
+name: Weekly Appliance Crawler & GitHub Pages Deploy
+
+on:
+  schedule:
+    # 매주 월요일 새벽 03:00 KST (일요일 18:00 UTC) 자동 실행
+    - cron: "0 18 * * 0"
+  workflow_dispatch:
+    inputs:
+      manufacturer:
+        description: "크롤링 대상 제조사 (lg, samsung, haier, midea, xiaomi, all)"
+        required: true
+        default: "lg"
+        type: choice
+        options:
+          - lg
+          - samsung
+          - xiaomi
+          - haier
+          - midea
+          - all
+      categories:
+        description: "카테고리 ID (쉼표 구분, 비우거나 * 입력 시 대표/전체 카테고리)"
+        required: false
+        default: "*"
+        type: string
+      mode:
+        description: "크롤링 모드 (price_only: 주간 가격 누적 / full: 전체 스펙·USP·매뉴얼)"
+        required: true
+        default: "price_only"
+        type: choice
+        options:
+          - price_only
+          - full
+      max_products:
+        description: "최대 수집 개수 제한 (비우면 전체 수집)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  crawl-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install system OCR (Korean + English) & Python packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-kor
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          playwright install chromium --with-deps
+
+      - name: Run Appliance Crawler CLI
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          MFR="${{ github.event.inputs.manufacturer || 'all' }}"
+          CATS="${{ github.event.inputs.categories || '*' }}"
+          MODE="${{ github.event.inputs.mode || 'price_only' }}"
+          MAXP="${{ github.event.inputs.max_products || '' }}"
+          EXTRA=""
+          if [ -n "$MAXP" ]; then
+            EXTRA="--max-products $MAXP"
+          fi
+          python scripts/run_crawl_cli.py \
+            --manufacturer "$MFR" \
+            --categories "$CATS" \
+            --mode "$MODE" \
+            --no-manuals \
+            --export \
+            --build-html \
+            $EXTRA
+
+      - name: Upload Excel & Standalone HTML Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: appliance-crawler-outputs
+          path: |
+            docs/exports/*.xlsx
+            data/exports/appliance-crawler-standalone.html
+            docs/index.html
+
+      - name: Commit updated DB, Excel, and GitHub Pages site
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/crawler.db docs/index.html docs/data/db_snapshot.json docs/exports/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: weekly appliance DB & GitHub Pages update ($(date -u +%Y-%m-%d))"
+            git push
+          else
+            echo "No changes to commit."
+          fi
