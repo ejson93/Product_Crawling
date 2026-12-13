@@ -149,10 +149,35 @@ def init_db() -> None:
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS custom_manufacturers (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                site_url TEXT NOT NULL,
+                status_note TEXT DEFAULT '',
+                use_browser INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS custom_categories (
+                id TEXT NOT NULL,
+                manufacturer_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                grp TEXT DEFAULT '커스텀 카테고리',
+                url TEXT NOT NULL,
+                product_url_pattern TEXT DEFAULT '',
+                css_selector TEXT DEFAULT '',
+                use_browser INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (manufacturer_id, id)
+            );
+
             CREATE INDEX IF NOT EXISTS idx_products_mfr_cat ON products(manufacturer, category_id);
             CREATE INDEX IF NOT EXISTS idx_price_history_prod_date ON price_history(product_id, recorded_date);
             CREATE INDEX IF NOT EXISTS idx_usps_prod ON product_usps(product_id);
             CREATE INDEX IF NOT EXISTS idx_manuals_prod ON product_manuals(product_id);
+            CREATE INDEX IF NOT EXISTS idx_custom_cats_mfr ON custom_categories(manufacturer_id);
             """
         )
 
@@ -752,5 +777,139 @@ def save_cached_ocr_batch(entries: list[tuple[str, str, str]]) -> None:
                 updated_at = excluded.updated_at
             """,
             [(u, t, lp, now) for u, t, lp in entries],
+        )
+
+
+# --- Custom Dynamic Manufacturers & Categories ---
+
+def list_custom_manufacturers() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM custom_manufacturers ORDER BY created_at ASC").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["use_browser"] = bool(d.get("use_browser", 1))
+            out.append(d)
+        return out
+
+
+def get_custom_manufacturer(mfr_id: str) -> Optional[dict[str, Any]]:
+    with get_conn() as conn:
+        r = conn.execute("SELECT * FROM custom_manufacturers WHERE id = ?", (mfr_id,)).fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        d["use_browser"] = bool(d.get("use_browser", 1))
+        return d
+
+
+def upsert_custom_manufacturer(
+    mfr_id: str,
+    name: str,
+    site_url: str,
+    status_note: str = "",
+    use_browser: bool = True,
+) -> dict[str, Any]:
+    now = _now_iso()
+    note = status_note.strip() or "사용자 정의 동적 크롤러 (범용 HTML/JS 렌더링 · 스펙/USP/매뉴얼 자동 추출)"
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO custom_manufacturers(id, name, site_url, status_note, use_browser, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                site_url = excluded.site_url,
+                status_note = excluded.status_note,
+                use_browser = excluded.use_browser,
+                updated_at = excluded.updated_at
+            """,
+            (mfr_id, name.strip(), site_url.strip(), note, 1 if use_browser else 0, now, now),
+        )
+    return get_custom_manufacturer(mfr_id) or {}
+
+
+def delete_custom_manufacturer(mfr_id: str) -> None:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM custom_categories WHERE manufacturer_id = ?", (mfr_id,))
+        conn.execute("DELETE FROM custom_manufacturers WHERE id = ?", (mfr_id,))
+
+
+def list_custom_categories(manufacturer_id: Optional[str] = None) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        if manufacturer_id:
+            rows = conn.execute(
+                "SELECT * FROM custom_categories WHERE manufacturer_id = ? ORDER BY grp, created_at ASC",
+                (manufacturer_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM custom_categories ORDER BY manufacturer_id, grp, created_at ASC"
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["group"] = d.pop("grp", "") or "커스텀 카테고리"
+            d["use_browser"] = bool(d.get("use_browser", 1))
+            out.append(d)
+        return out
+
+
+def upsert_custom_category(
+    manufacturer_id: str,
+    cat_id: str,
+    name: str,
+    url: str,
+    group: str = "커스텀 카테고리",
+    product_url_pattern: str = "",
+    css_selector: str = "",
+    use_browser: bool = True,
+) -> dict[str, Any]:
+    now = _now_iso()
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO custom_categories(
+                id, manufacturer_id, name, grp, url, product_url_pattern, css_selector, use_browser, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(manufacturer_id, id) DO UPDATE SET
+                name = excluded.name,
+                grp = excluded.grp,
+                url = excluded.url,
+                product_url_pattern = excluded.product_url_pattern,
+                css_selector = excluded.css_selector,
+                use_browser = excluded.use_browser,
+                updated_at = excluded.updated_at
+            """,
+            (
+                cat_id.strip(),
+                manufacturer_id.strip(),
+                name.strip(),
+                (group or "커스텀 카테고리").strip(),
+                url.strip(),
+                (product_url_pattern or "").strip(),
+                (css_selector or "").strip(),
+                1 if use_browser else 0,
+                now,
+                now,
+            ),
+        )
+        r = conn.execute(
+            "SELECT * FROM custom_categories WHERE manufacturer_id = ? AND id = ?",
+            (manufacturer_id.strip(), cat_id.strip()),
+        ).fetchone()
+        d = dict(r) if r else {}
+        if d:
+            d["group"] = d.pop("grp", "") or "커스텀 카테고리"
+            d["use_browser"] = bool(d.get("use_browser", 1))
+        return d
+
+
+def delete_custom_category(manufacturer_id: str, cat_id: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "DELETE FROM custom_categories WHERE manufacturer_id = ? AND id = ?",
+            (manufacturer_id, cat_id),
         )
 

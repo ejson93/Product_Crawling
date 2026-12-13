@@ -19,24 +19,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.crawlers.registry import get_crawler, list_manufacturers
+from app.crawlers.custom_generic import GenericCustomCrawler
+from app.crawlers.registry import get_all_categories_for_manufacturer, get_crawler, is_builtin_manufacturer, list_manufacturers
 from app.database import get_dashboard_stats, init_db, upsert_product
 from app.exporter import export_to_excel
 from app.gdrive_sync import DEFAULT_GDRIVE_ACCOUNT, DEFAULT_GDRIVE_FOLDER_ID, sync_crawl_results_to_gdrive
 
-# Major appliance category keywords per manufacturer (works even if site changes internal IDs!)
+# Major appliance & IT/Mobile category keywords per manufacturer (works even if site changes internal IDs!)
 MAJOR_APPLIANCE_NAMES: dict[str, tuple[str, ...]] = {
     "lg": (
         "TV", "냉장고", "김치냉장고", "세탁기", "세탁 건조기", "의류건조기",
         "의류관리기", "식기세척기", "광파오븐", "전기레인지", "에어컨", "공기청정기", "청소기",
+        "노트북", "일체형/데스크톱/태블릿", "모니터",
     ),
     "samsung": (
-        "TV", "오디오", "냉장고", "김치냉장고", "식기세척기", "인덕션",
-        "세탁기", "에어드레서", "청소기", "에어컨", "공기청정기",
+        "TV", "오디오", "냉장고", "김치냉장고", "식기세척기", "인덕션", "정수기",
+        "세탁기", "에어드레서", "청소기", "에어컨", "공기청정기", "제습기",
+        "갤럭시 스마트폰", "갤럭시 탭", "갤럭시 북", "데스크탑", "모니터",
     ),
     "xiaomi": (
-        "TV", "로봇 청소기", "스틱 청소기", "공기청정기", "가습기", "제습기",
-        "선풍기", "전자레인지", "전기밥솥", "에어프라이어",
+        "Xiaomi 시리즈", "POCO 스마트폰", "탭", "TV", "로봇 청소기", "스틱 청소기",
+        "공기청정기", "가습기", "제습기", "선풍기", "전자레인지", "전기밥솥", "에어프라이어",
     ),
     "haier": ("냉장고", "냉동고", "에어컨", "세탁기", "생활가전"),
     "midea": ("4도어 냉장고", "양문형 냉장고", "벽걸이 에어컨", "스탠드 에어컨", "세탁기", "건조기", "식기세척기", "청소기"),
@@ -46,15 +49,18 @@ MAJOR_APPLIANCE_NAMES: dict[str, tuple[str, ...]] = {
 def _select_categories(mfr_id: str, all_cats: list, raw_spec: str, all_flag: bool) -> list:
     spec = (raw_spec or "").strip()
     if all_flag or spec.lower() in ("all", "*"):
-        # Exclude duplicate '전체상품' summary board on Haier when crawling all individual categories
-        return [c for c in all_cats if c.id != "0000000217"]
+        # Exclude duplicate '전체상품' summary board and sub-tab duplicates on Haier when crawling all
+        return [
+            c for c in all_cats
+            if c.id != "0000000217" and not (mfr_id == "haier" and ":" in c.id)
+        ]
     if not spec or spec.lower() == "major":
         keywords = MAJOR_APPLIANCE_NAMES.get(mfr_id, ())
         picked = []
         seen_id = set()
         seen_name = set()
         for c in all_cats:
-            if c.id == "0000000217":
+            if c.id == "0000000217" or (mfr_id == "haier" and ":" in c.id):
                 continue
             # Skip subscription/consumable duplicate trees in major mode
             low_u = (c.url or "").lower()
@@ -111,7 +117,7 @@ async def run_cli(args: argparse.Namespace) -> None:
             print(f"[SKIP] Unknown or unimplemented manufacturer: {mfr_id}", flush=True)
             continue
 
-        all_cats = await crawler.get_categories(force_refresh=True)
+        all_cats = await get_all_categories_for_manufacturer(mfr_id, force_refresh=True)
         target_cats = _select_categories(mfr_id, all_cats, args.categories, args.all_categories)
         if not target_cats:
             print(f"[WARN] No matching categories for {mfr_id} (input='{args.categories}')", flush=True)
@@ -138,7 +144,16 @@ async def run_cli(args: argparse.Namespace) -> None:
                     if m.local_path:
                         downloaded_manuals.append(Path(m.local_path))
 
-            await crawler.crawl_category(
+            active_crawler = crawler
+            if is_builtin_manufacturer(mfr_id) and (cat.extra or {}).get("is_custom"):
+                active_crawler = GenericCustomCrawler(
+                    manufacturer_id=crawler.manufacturer_id,
+                    manufacturer_name=crawler.manufacturer_name,
+                    site_url=crawler.site_url,
+                    use_browser=bool((cat.extra or {}).get("use_browser", True)),
+                )
+
+            await active_crawler.crawl_category(
                 cat,
                 price_only=price_only,
                 download_manuals=(not args.no_manuals and not price_only),

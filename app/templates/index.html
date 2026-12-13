@@ -18,8 +18,8 @@
       <div class="flex items-center gap-3">
         <div class="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold text-lg">AC</div>
         <div>
-          <h1 class="text-lg font-bold text-slate-900">가전제품 통합 크롤러 &amp; 주간 DB</h1>
-          <p class="text-xs text-slate-500">LG전자 · 삼성전자 · 하이얼 · 메이디 · 샤오미 | 모델·스펙·USP(텍스트/이미지)·매뉴얼·주간 가격추이</p>
+          <h1 class="text-lg font-bold text-slate-900">가전 · IT 통합 크롤러 &amp; 주간 DB</h1>
+          <p class="text-xs text-slate-500">LG · 삼성 · 하이얼 · 메이디 · 샤오미 + 커스텀 회사 동적 추가 | 가전·휴대폰·패드·PC 스펙·USP·매뉴얼·주간 가격추이</p>
         </div>
       </div>
       <div class="flex items-center gap-2">
@@ -29,8 +29,9 @@
       </div>
     </div>
     <!-- Tabs -->
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 flex gap-6 text-sm border-t border-slate-100">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 flex flex-wrap gap-6 text-sm border-t border-slate-100">
       <button id="tab-btn-crawl" onclick="switchTab('crawl')" class="py-3 tab-active">🚀 크롤링 실행</button>
+      <button id="tab-btn-custom" onclick="switchTab('custom')" class="py-3 text-slate-600 hover:text-slate-900">🏢 회사 · 카테고리 추가</button>
       <button id="tab-btn-products" onclick="switchTab('products')" class="py-3 text-slate-600 hover:text-slate-900">📦 수집된 제품 DB</button>
       <button id="tab-btn-schedules" onclick="switchTab('schedules')" class="py-3 text-slate-600 hover:text-slate-900">🗓️ 주간 자동 스케줄</button>
       <button id="tab-btn-settings" onclick="switchTab('settings')" class="py-3 text-slate-600 hover:text-slate-900">⚙️ OCR / 설정</button>
@@ -64,8 +65,11 @@
         <!-- Left: Manufacturer & Category Selector -->
         <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <h2 class="font-bold text-slate-900 text-base">1. 크롤링 대상 제조사 및 가전 카테고리 선택</h2>
-            <button onclick="loadCategories(true)" class="text-xs px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-100">🔄 카테고리 목록 새로고침</button>
+            <h2 class="font-bold text-slate-900 text-base">1. 크롤링 대상 제조사 및 제품 카테고리 선택</h2>
+            <div class="flex items-center gap-2">
+              <button onclick="switchTab('custom')" class="text-xs px-2.5 py-1 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 font-semibold">+ 임의 회사/카테고리 추가</button>
+              <button onclick="loadCategories(true)" class="text-xs px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-100">🔄 카테고리 목록 새로고침</button>
+            </div>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -151,6 +155,123 @@
             <div class="text-xs font-semibold text-slate-600 mb-2">최근 크롤링 이력</div>
             <div id="recent-jobs" class="space-y-1.5 max-h-36 overflow-y-auto text-xs"></div>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1.5: CUSTOM MANUFACTURER & CATEGORY BUILDER -->
+    <section id="tab-custom" class="hidden space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- Card A: Add Custom Company -->
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+          <div>
+            <h2 class="font-bold text-slate-900 text-base">1. 새 제조사(특정 회사) 동적 등록</h2>
+            <p class="text-xs text-slate-500 mt-1">
+              애플, 다이슨, 쿠쿠, 소니, 로보락 등 원하는 회사의 홈페이지 URL을 등록하면 범용 크롤러가 자동으로 스펙·가격·USP·매뉴얼을 수집합니다.
+            </p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">회사명 (표시 이름) *</label>
+              <input id="cm-name" type="text" placeholder="예: 다이슨 (Dyson), 애플 (Apple)" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">영문 ID (선택, 비우면 자동생성)</label>
+              <input id="cm-id" type="text" placeholder="예: dyson, apple" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">공식 홈페이지 URL *</label>
+              <input id="cm-url" type="url" placeholder="https://www.dyson.co.kr" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div class="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+              <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input id="cm-browser" type="checkbox" checked class="rounded text-blue-600" />
+                <span>브라우저 JS 렌더링 + '더보기' 자동 클릭 사용 (동적 사이트 권장)</span>
+              </label>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="saveCustomManufacturer()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg">+ 회사 등록/저장</button>
+            <button id="btn-discover-cats" onclick="discoverCustomCategories()" class="px-4 py-2 bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 text-sm font-semibold rounded-lg">🔍 홈페이지 카테고리 자동 탐색</button>
+          </div>
+          <div id="discover-result-wrap" class="hidden border-t border-slate-100 pt-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <span id="discover-status" class="text-xs font-semibold text-indigo-700"></span>
+              <div class="flex gap-1.5 text-xs">
+                <button onclick="toggleAllDiscovered(true)" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200">전체선택</button>
+                <button onclick="toggleAllDiscovered(false)" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200">해제</button>
+                <button onclick="saveSelectedDiscovered()" class="px-2.5 py-0.5 rounded bg-emerald-600 text-white font-semibold hover:bg-emerald-700">선택 항목 일괄 등록</button>
+              </div>
+            </div>
+            <div id="discover-list" class="max-h-56 overflow-y-auto border border-slate-200 rounded-lg p-2 bg-slate-50 space-y-1 text-xs"></div>
+          </div>
+        </div>
+
+        <!-- Card B: Add Custom Category manually -->
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+          <div>
+            <h2 class="font-bold text-slate-900 text-base">2. 제품 카테고리 직접 생성 (URL 지정)</h2>
+            <p class="text-xs text-slate-500 mt-1">
+              등록한 회사(또는 기존 LG·삼성 등)에 휴대폰, 패드, PC, 청소기 등 원하는 제품 목록 페이지 URL을 직접 연결하세요.
+            </p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">대상 제조사 *</label>
+              <select id="cc-mfr" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"></select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">카테고리 그룹</label>
+              <input id="cc-group" type="text" list="cc-group-presets" value="가전/IT" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <datalist id="cc-group-presets">
+                <option value="휴대폰/스마트폰"></option>
+                <option value="태블릿/패드"></option>
+                <option value="PC/노트북"></option>
+                <option value="TV/오디오"></option>
+                <option value="주방가전"></option>
+                <option value="생활가전"></option>
+                <option value="에어케어"></option>
+              </datalist>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">카테고리명 *</label>
+              <input id="cc-name" type="text" placeholder="예: 아이폰, 아이패드, 맥북, 무선청소기" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">카테고리 ID (선택, 비우면 자동생성)</label>
+              <input id="cc-id" type="text" placeholder="예: iphone, vacuum" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">제품 목록(또는 제품) 페이지 URL *</label>
+              <input id="cc-url" type="url" placeholder="https://www.dyson.co.kr/products/vacuum-cleaners" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">제품 링크 URL 패턴 (선택, 정규식/키워드)</label>
+              <input id="cc-pattern" type="text" placeholder="비우면 자동 감지 (예: /product/)" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">제품 카드 CSS 선택자 (선택)</label>
+              <input id="cc-css" type="text" placeholder="비우면 자동 감지 (예: .product-card a)" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs" />
+            </div>
+          </div>
+          <div class="flex items-center justify-between">
+            <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input id="cc-browser" type="checkbox" checked class="rounded text-blue-600" />
+              <span>JS 렌더링 + 더보기 자동 확장</span>
+            </label>
+            <button onclick="saveCustomCategory()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg">+ 카테고리 저장</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Registered Custom Companies & Categories -->
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="font-bold text-slate-900 text-base">3. 등록된 커스텀 회사 및 카테고리 목록</h2>
+          <button onclick="loadCustomManager()" class="text-xs px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-100">🔄 새로고침</button>
+        </div>
+        <div id="custom-mfr-list" class="space-y-3 text-sm">
+          <div class="text-xs text-slate-400">등록된 커스텀 제조사가 아직 없습니다. 위에서 원하는 회사를 등록해 보세요!</div>
         </div>
       </div>
     </section>
@@ -330,36 +451,48 @@
     }
 
     function switchTab(name) {
-      ['crawl', 'products', 'schedules', 'settings'].forEach(t => {
+      ['crawl', 'custom', 'products', 'schedules', 'settings'].forEach(t => {
         document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
         const btn = document.getElementById('tab-btn-' + t);
         btn.classList.toggle('tab-active', t === name);
         btn.classList.toggle('text-slate-600', t !== name);
       });
+      if (name === 'custom') loadCustomManager();
       if (name === 'products') loadProducts();
       if (name === 'schedules') loadSchedules();
       if (name === 'settings') loadSettings();
     }
 
-    async function init() {
+    async function refreshManufacturerDropdowns(selectMfrId = null) {
       const mRes = await fetch('/api/manufacturers').then(r => r.json());
       manufacturers = mRes.manufacturers;
 
       const mSel = document.getElementById('mfr-select');
       const fSel = document.getElementById('filter-mfr');
       const sSel = document.getElementById('sch-mfr');
+      const ccSel = document.getElementById('cc-mfr');
+      const prevVal = selectMfrId || mSel.value;
 
       mSel.innerHTML = '';
       sSel.innerHTML = '';
+      if (ccSel) ccSel.innerHTML = '';
       fSel.innerHTML = '<option value="">전체 제조사</option>';
 
       manufacturers.forEach(m => {
-        const badge = m.implemented ? ' [크롤링 가능]' : ' [2단계 예정]';
-        mSel.innerHTML += `<option value="${m.id}">${esc(m.name)}${badge}</option>`;
-        sSel.innerHTML += `<option value="${m.id}">${esc(m.name)}</option>`;
-        fSel.innerHTML += `<option value="${m.id}">${esc(m.name)}</option>`;
+        const badge = m.is_custom ? ' [커스텀]' : (m.implemented ? ' [크롤링 가능]' : ' [2단계 예정]');
+        mSel.innerHTML += `<option value="${esc(m.id)}">${esc(m.name)}${badge}</option>`;
+        sSel.innerHTML += `<option value="${esc(m.id)}">${esc(m.name)}</option>`;
+        fSel.innerHTML += `<option value="${esc(m.id)}">${esc(m.name)}</option>`;
+        if (ccSel) ccSel.innerHTML += `<option value="${esc(m.id)}">${esc(m.name)}${m.is_custom ? ' (커스텀)' : ''}</option>`;
       });
+      if (prevVal && manufacturers.some(m => m.id === prevVal)) {
+        mSel.value = prevVal;
+        if (ccSel) ccSel.value = prevVal;
+      }
+    }
 
+    async function init() {
+      await refreshManufacturerDropdowns();
       await onManufacturerChange();
       await refreshStats();
       await loadRecentJobs();
@@ -878,6 +1011,221 @@
       document.getElementById('settings-msg').textContent = '저장되었습니다!';
       setTimeout(() => document.getElementById('settings-msg').textContent = '', 2500);
       await loadSettings();
+    }
+
+    // --- Custom Dynamic Manufacturers & Categories ---
+    let lastDiscoveredCats = [];
+
+    async function loadCustomManager() {
+      await refreshManufacturerDropdowns();
+      const data = await fetch('/api/custom-manufacturers').then(r => r.json());
+      const mfrs = data.custom_manufacturers || [];
+      const allCustomCats = data.all_custom_categories || [];
+      const wrap = document.getElementById('custom-mfr-list');
+
+      // Group extra categories added to built-in manufacturers
+      const customIds = new Set(mfrs.map(m => m.id));
+      const builtinExtras = allCustomCats.filter(c => !customIds.has(c.manufacturer_id));
+
+      if (!mfrs.length && !builtinExtras.length) {
+        wrap.innerHTML = '<div class="text-xs text-slate-400">등록된 커스텀 제조사/카테고리가 아직 없습니다. 위에서 원하는 회사를 등록해 보세요!</div>';
+        return;
+      }
+
+      let html = '';
+      mfrs.forEach(m => {
+        const cats = m.categories || [];
+        html += `<div class="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="font-bold text-slate-900">${esc(m.name)}</span>
+              <span class="text-xs text-slate-500 ml-1">(${esc(m.id)})</span>
+              <a href="${esc(m.site_url)}" target="_blank" class="text-xs text-blue-600 hover:underline ml-2">${esc(m.site_url)}</a>
+            </div>
+            <div class="flex items-center gap-2 text-xs">
+              <button onclick="goCrawlCustom('${esc(m.id)}')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg">▶ 이 회사 크롤링하기</button>
+              <button onclick="deleteCustomManufacturer('${esc(m.id)}')" class="px-2.5 py-1.5 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-lg">회사 삭제</button>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            ${cats.length ? cats.map(c => `
+              <span class="inline-flex items-center gap-1.5 text-xs bg-white border border-slate-200 rounded-lg px-2.5 py-1">
+                <span class="text-slate-400">[${esc(c.group)}]</span>
+                <a href="${esc(c.url)}" target="_blank" class="font-medium text-slate-800 hover:text-blue-600">${esc(c.name)}</a>
+                <button onclick="deleteCustomCategory('${esc(m.id)}', '${esc(c.id)}')" class="text-rose-500 hover:text-rose-700 font-bold ml-0.5">&times;</button>
+              </span>
+            `).join('') : '<span class="text-xs text-amber-600">아직 등록된 카테고리가 없습니다. 위에서 자동 탐색하거나 직접 카테고리를 추가하세요.</span>'}
+          </div>
+        </div>`;
+      });
+
+      if (builtinExtras.length) {
+        html += `<div class="border border-slate-200 rounded-xl p-4 bg-white space-y-2">
+          <div class="font-bold text-xs text-slate-700">기존 제조사에 추가된 커스텀 카테고리 (${builtinExtras.length}개)</div>
+          <div class="flex flex-wrap gap-1.5">
+            ${builtinExtras.map(c => `
+              <span class="inline-flex items-center gap-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1">
+                <span class="font-semibold text-indigo-700">${esc(c.manufacturer_id)}</span>
+                <span class="text-slate-400">[${esc(c.group)}]</span>
+                <a href="${esc(c.url)}" target="_blank" class="font-medium text-slate-800 hover:text-blue-600">${esc(c.name)}</a>
+                <button onclick="deleteCustomCategory('${esc(c.manufacturer_id)}', '${esc(c.id)}')" class="text-rose-500 hover:text-rose-700 font-bold ml-0.5">&times;</button>
+              </span>
+            `).join('')}
+          </div>
+        </div>`;
+      }
+      wrap.innerHTML = html;
+    }
+
+    async function saveCustomManufacturer() {
+      const name = document.getElementById('cm-name').value.trim();
+      const id = document.getElementById('cm-id').value.trim();
+      const site_url = document.getElementById('cm-url').value.trim();
+      const use_browser = document.getElementById('cm-browser').checked;
+      if (!name || !site_url) { alert('회사명과 공식 홈페이지 URL을 입력하세요.'); return; }
+      const resp = await fetch('/api/custom-manufacturers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: id || null, name, site_url, use_browser }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) { alert(data.detail || '저장 실패'); return; }
+      await refreshManufacturerDropdowns(data.manufacturer.id);
+      document.getElementById('cc-mfr').value = data.manufacturer.id;
+      await loadCustomManager();
+      alert(`'${data.manufacturer.name}' 등록 완료! 이제 카테고리를 자동 탐색하거나 직접 추가하세요.`);
+    }
+
+    async function discoverCustomCategories() {
+      const site_url = document.getElementById('cm-url').value.trim();
+      const use_browser = document.getElementById('cm-browser').checked;
+      if (!site_url) { alert('먼저 공식 홈페이지 URL을 입력하세요.'); return; }
+      const btn = document.getElementById('btn-discover-cats');
+      btn.disabled = true;
+      btn.textContent = '🔍 홈페이지 분석 중...';
+      try {
+        const resp = await fetch('/api/custom-manufacturers/discover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ site_url, use_browser }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) { alert(data.detail || '탐색 실패'); return; }
+        lastDiscoveredCats = data.categories || [];
+        document.getElementById('discover-result-wrap').classList.remove('hidden');
+        document.getElementById('discover-status').textContent = `탐색된 후보 카테고리 ${lastDiscoveredCats.length}건`;
+        document.getElementById('discover-list').innerHTML = lastDiscoveredCats.map((c, idx) => `
+          <label class="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded px-2 py-1 hover:border-indigo-300 cursor-pointer">
+            <span class="flex items-center gap-1.5 truncate">
+              <input type="checkbox" class="disc-chk rounded text-indigo-600" value="${idx}" checked />
+              <span class="font-semibold text-slate-800">${esc(c.name)}</span>
+              <span class="text-slate-400">[${esc(c.group)}]</span>
+            </span>
+            <span class="text-slate-400 truncate max-w-[220px]" title="${esc(c.url)}">${esc(c.url)}</span>
+          </label>
+        `).join('') || '<div class="text-slate-400 p-2">자동 탐색된 메뉴가 없습니다. 오른쪽에서 카테고리 URL을 직접 입력해 주세요.</div>';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🔍 홈페이지 카테고리 자동 탐색';
+      }
+    }
+
+    function toggleAllDiscovered(checked) {
+      document.querySelectorAll('.disc-chk').forEach(el => { el.checked = checked; });
+    }
+
+    async function saveSelectedDiscovered() {
+      let mfrId = document.getElementById('cc-mfr').value;
+      const cmName = document.getElementById('cm-name').value.trim();
+      const cmUrl = document.getElementById('cm-url').value.trim();
+      // If user typed a new company name in Card A that isn't saved yet, save it first!
+      if (cmName && cmUrl) {
+        const resp = await fetch('/api/custom-manufacturers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: document.getElementById('cm-id').value.trim() || null,
+            name: cmName,
+            site_url: cmUrl,
+            use_browser: document.getElementById('cm-browser').checked,
+          }),
+        });
+        if (resp.ok) {
+          const d = await resp.json();
+          mfrId = d.manufacturer.id;
+          await refreshManufacturerDropdowns(mfrId);
+        }
+      }
+      const chosen = Array.from(document.querySelectorAll('.disc-chk:checked'))
+        .map(el => lastDiscoveredCats[parseInt(el.value, 10)])
+        .filter(Boolean)
+        .map(c => ({
+          manufacturer_id: mfrId,
+          id: c.id,
+          name: c.name,
+          group: c.group || '자동 탐색 카테고리',
+          url: c.url,
+          use_browser: document.getElementById('cm-browser').checked,
+        }));
+      if (!chosen.length) { alert('등록할 카테고리를 1개 이상 선택하세요.'); return; }
+      const resp = await fetch('/api/custom-categories/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ manufacturer_id: mfrId, categories: chosen }),
+      });
+      const res = await resp.json();
+      if (!resp.ok) { alert(res.detail || '일괄 등록 실패'); return; }
+      await loadCustomManager();
+      alert(`${res.saved_count}개 카테고리가 등록되었습니다!`);
+    }
+
+    async function saveCustomCategory() {
+      const manufacturer_id = document.getElementById('cc-mfr').value;
+      const name = document.getElementById('cc-name').value.trim();
+      const id = document.getElementById('cc-id').value.trim();
+      const group = document.getElementById('cc-group').value.trim() || '커스텀 카테고리';
+      const url = document.getElementById('cc-url').value.trim();
+      const product_url_pattern = document.getElementById('cc-pattern').value.trim();
+      const css_selector = document.getElementById('cc-css').value.trim();
+      const use_browser = document.getElementById('cc-browser').checked;
+      if (!manufacturer_id || !name || !url) { alert('제조사, 카테고리명, 목록 페이지 URL을 입력하세요.'); return; }
+      const resp = await fetch('/api/custom-categories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ manufacturer_id, id: id || null, name, group, url, product_url_pattern, css_selector, use_browser }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) { alert(data.detail || '카테고리 저장 실패'); return; }
+      document.getElementById('cc-name').value = '';
+      document.getElementById('cc-id').value = '';
+      document.getElementById('cc-url').value = '';
+      await loadCustomManager();
+      if (document.getElementById('mfr-select').value === manufacturer_id) {
+        await loadCategories(false);
+      }
+      alert(`'${data.category.name}' 카테고리가 저장되었습니다!`);
+    }
+
+    async function deleteCustomManufacturer(mfrId) {
+      if (!confirm(`'${mfrId}' 제조사와 등록된 카테고리를 삭제할까요? (이미 수집된 제품 DB는 유지됩니다)`)) return;
+      await fetch(`/api/custom-manufacturers/${encodeURIComponent(mfrId)}`, { method: 'DELETE' });
+      await loadCustomManager();
+      await onManufacturerChange();
+    }
+
+    async function deleteCustomCategory(mfrId, catId) {
+      if (!confirm('이 커스텀 카테고리를 삭제할까요?')) return;
+      await fetch(`/api/custom-categories/${encodeURIComponent(mfrId)}/${encodeURIComponent(catId)}`, { method: 'DELETE' });
+      await loadCustomManager();
+      if (document.getElementById('mfr-select').value === mfrId) {
+        await loadCategories(false);
+      }
+    }
+
+    async function goCrawlCustom(mfrId) {
+      await refreshManufacturerDropdowns(mfrId);
+      switchTab('crawl');
+      await onManufacturerChange();
     }
 
     init();

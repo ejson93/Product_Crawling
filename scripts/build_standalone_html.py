@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app.config import EXPORTS_DIR
-from app.crawlers.registry import get_crawler, list_manufacturers
+from app.crawlers.registry import get_all_categories_for_manufacturer, list_manufacturers
 from app.database import get_conn, get_dashboard_stats, init_db
 
 
@@ -35,14 +35,12 @@ async def _collect_snapshot() -> dict:
     mfrs = list_manufacturers()
     categories_by_mfr: dict[str, list[dict]] = {}
     for m in mfrs:
-        c = get_crawler(m["id"])
         cats = []
-        if c:
-            try:
-                cat_objs = await c.get_categories(force_refresh=False)
-                cats = [{"id": x.id, "name": x.name, "group": x.group, "url": x.url} for x in cat_objs]
-            except Exception:
-                cats = []
+        try:
+            cat_objs = await get_all_categories_for_manufacturer(m["id"], force_refresh=True)
+            cats = [{"id": x.id, "name": x.name, "group": x.group, "url": x.url} for x in cat_objs]
+        except Exception:
+            cats = []
         categories_by_mfr[m["id"]] = cats
 
     with get_conn() as conn:
@@ -351,6 +349,32 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </div>
       </div>
 
+      <!-- Dynamic Custom Company & Category Builder -->
+      <div class="bg-white rounded-xl border border-indigo-200 p-4 space-y-3 shadow-xs text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-bold text-indigo-900 text-sm">🏢 임의 회사 · 제품 카테고리 동적 추가 (휴대폰 · 패드 · PC · 신규 브랜드)</h3>
+            <p class="text-slate-500">애플, 다이슨, 쿠쿠, 소니 등 원하는 회사와 카테고리 URL을 직접 추가하면 위 크롤러 목록에 바로 등록되고 Google Drive에 영구 저장됩니다.</p>
+          </div>
+          <button onclick="discoverCustomCatsInCloud()" class="px-3 py-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 rounded-lg font-semibold">🔍 홈페이지 카테고리 자동 탐색</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+          <input id="sc-mfr-name" type="text" placeholder="회사명 (예: 다이슨, 애플)" class="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+          <input id="sc-mfr-url" type="url" placeholder="홈페이지 URL (https://...)" class="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+          <input id="sc-cat-grp" type="text" placeholder="그룹 (휴대폰/패드/PC/가전)" value="가전/IT" class="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+          <input id="sc-cat-name" type="text" placeholder="카테고리명 (예: 아이폰, 청소기)" class="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+          <input id="sc-cat-url" type="url" placeholder="카테고리 목록 URL (https://...)" class="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span id="sc-msg" class="text-emerald-700 font-semibold"></span>
+          <button onclick="addCustomCompanyAndCat()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold">+ 회사/카테고리 추가 &amp; Drive 저장</button>
+        </div>
+        <div id="sc-disc-wrap" class="hidden border-t border-slate-100 pt-2 space-y-1.5">
+          <div id="sc-disc-list" class="max-h-36 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-1.5"></div>
+          <button onclick="importDiscoveredCloudCats()" class="px-3 py-1 bg-emerald-600 text-white rounded font-semibold">선택한 탐색 카테고리 일괄 등록</button>
+        </div>
+      </div>
+
       <!-- Optional Secondary Modes (Local Server / GitHub Actions) -->
       <details class="bg-white rounded-xl border border-slate-200 p-4 text-xs shadow-xs">
         <summary class="font-semibold text-slate-600 cursor-pointer">⚙️ 고급/보조 연동: 로컬 PC 서버(http://127.0.0.1:8000) 또는 GitHub Actions</summary>
@@ -617,9 +641,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     async function runCloudCrawl() {
       if (!getGasUrl()) { alert('먼저 상단 Google Drive 브릿지 URL을 입력하고 연결하세요.'); return; }
       const mfr = document.getElementById('c-mfr').value;
+      const mfrObj = (DB.manufacturers || []).find(x => x.id === mfr);
+      const mfrName = mfrObj ? mfrObj.name : mfr;
       const catSel = document.getElementById('c-cat');
       const catId = catSel.value;
-      const catName = catSel.options[catSel.selectedIndex]?.text || catId;
+      const catObj = ((DB.categories_by_mfr || {})[mfr] || []).find(x => x.id === catId);
+      const catName = (catObj && catObj.name) || catSel.options[catSel.selectedIndex]?.text || catId;
+      const catUrl = (catObj && catObj.url) || '';
       const mode = document.getElementById('c-mode').value;
       const targetTotal = Math.max(1, parseInt(document.getElementById('c-limit').value, 10) || 5);
       let offset = Math.max(0, parseInt(document.getElementById('c-offset').value, 10) || 0);
@@ -629,7 +657,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       crawlAborted = false;
       document.getElementById('btn-run-crawl').disabled = true;
       document.getElementById('btn-stop-crawl').classList.remove('hidden');
-      document.getElementById('c-logs').textContent = `[시작] ${mfr.toUpperCase()} / ${catName} (${mode}, 목표 ${targetTotal}개, 시작 offset=${offset})`;
+      document.getElementById('c-logs').textContent = `[시작] ${mfrName} / ${catName} (${mode}, 목표 ${targetTotal}개, 시작 offset=${offset})`;
 
       let collected = 0;
       try {
@@ -639,8 +667,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           const res = await gasPost({
             action: 'crawl',
             manufacturer: mfr,
+            manufacturer_name: mfrName,
             category_id: catId,
             category_name: catName,
+            category_url: catUrl,
             mode: mode,
             offset: offset,
             max_products: ask,
@@ -672,6 +702,93 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       } finally {
         document.getElementById('btn-run-crawl').disabled = false;
         document.getElementById('btn-stop-crawl').classList.add('hidden');
+      }
+    }
+
+    let cloudDiscoveredCats = [];
+
+    function _slugStr(s, pref) {
+      const clean = String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32);
+      return clean.length >= 2 ? clean : (pref + '-' + Math.random().toString(36).slice(2, 8));
+    }
+
+    async function addCustomCompanyAndCat() {
+      const mfrName = document.getElementById('sc-mfr-name').value.trim();
+      const mfrUrl = document.getElementById('sc-mfr-url').value.trim();
+      const grp = document.getElementById('sc-cat-grp').value.trim() || '커스텀';
+      const catName = document.getElementById('sc-cat-name').value.trim();
+      const catUrl = document.getElementById('sc-cat-url').value.trim();
+      if (!mfrName || !catName || !catUrl) { alert('회사명, 카테고리명, 카테고리 목록 URL을 입력하세요.'); return; }
+      let mObj = (DB.manufacturers || []).find(m => m.name === mfrName || m.id === _slugStr(mfrName, 'co'));
+      if (!mObj) {
+        mObj = { id: _slugStr(mfrName, 'co'), name: mfrName, site_url: mfrUrl || catUrl, implemented: true, is_custom: true };
+        DB.manufacturers = DB.manufacturers || [];
+        DB.manufacturers.push(mObj);
+      }
+      DB.categories_by_mfr = DB.categories_by_mfr || {};
+      DB.categories_by_mfr[mObj.id] = DB.categories_by_mfr[mObj.id] || [];
+      const catId = 'custom-' + _slugStr(catName, 'cat');
+      if (!DB.categories_by_mfr[mObj.id].some(c => c.url === catUrl)) {
+        DB.categories_by_mfr[mObj.id].push({ id: catId, name: catName, group: grp, url: catUrl });
+      }
+      populateFilters();
+      document.getElementById('c-mfr').value = mObj.id;
+      onCloudMfrChange();
+      document.getElementById('c-cat').value = catId;
+      document.getElementById('sc-cat-name').value = '';
+      document.getElementById('sc-cat-url').value = '';
+      document.getElementById('sc-msg').textContent = `✅ '${mObj.name} / ${catName}' 등록 완료!`;
+      if (getGasUrl()) {
+        try { await gasPost({ action: 'save_db', db: DB }); document.getElementById('sc-msg').textContent += ' (Google Drive 저장됨)'; } catch (e) {}
+      }
+    }
+
+    async function discoverCustomCatsInCloud() {
+      const siteUrl = document.getElementById('sc-mfr-url').value.trim();
+      if (!siteUrl) { alert('먼저 홈페이지 URL을 입력하세요.'); return; }
+      if (!getGasUrl()) { alert('자동 탐색은 상단 Google Drive 브릿지 연결 후 사용할 수 있습니다. (수동 URL 입력은 연결 없이도 가능합니다)'); return; }
+      document.getElementById('sc-msg').textContent = '🔍 홈페이지 분석 중...';
+      try {
+        const res = await gasPost({ action: 'discover_categories', site_url: siteUrl });
+        if (!res.ok) throw new Error(res.error || '탐색 실패');
+        cloudDiscoveredCats = res.categories || [];
+        document.getElementById('sc-disc-wrap').classList.remove('hidden');
+        document.getElementById('sc-disc-list').innerHTML = cloudDiscoveredCats.map((c, i) => `
+          <label class="flex items-center gap-1 bg-slate-50 border rounded px-2 py-1 truncate">
+            <input type="checkbox" class="sc-dchk" value="${i}" checked />
+            <span class="truncate" title="${esc(c.url)}">${esc(c.name)}</span>
+          </label>
+        `).join('');
+        document.getElementById('sc-msg').textContent = `후보 카테고리 ${cloudDiscoveredCats.length}건 발견!`;
+      } catch (e) {
+        document.getElementById('sc-msg').textContent = '❌ 탐색 오류: ' + e.message;
+      }
+    }
+
+    async function importDiscoveredCloudCats() {
+      const mfrName = document.getElementById('sc-mfr-name').value.trim();
+      const mfrUrl = document.getElementById('sc-mfr-url').value.trim();
+      if (!mfrName) { alert('회사명을 먼저 입력하세요.'); return; }
+      let mObj = (DB.manufacturers || []).find(m => m.name === mfrName || m.id === _slugStr(mfrName, 'co'));
+      if (!mObj) {
+        mObj = { id: _slugStr(mfrName, 'co'), name: mfrName, site_url: mfrUrl, implemented: true, is_custom: true };
+        DB.manufacturers.push(mObj);
+      }
+      DB.categories_by_mfr[mObj.id] = DB.categories_by_mfr[mObj.id] || [];
+      let added = 0;
+      document.querySelectorAll('.sc-dchk:checked').forEach(el => {
+        const c = cloudDiscoveredCats[parseInt(el.value, 10)];
+        if (c && !DB.categories_by_mfr[mObj.id].some(x => x.url === c.url)) {
+          DB.categories_by_mfr[mObj.id].push(c);
+          added++;
+        }
+      });
+      populateFilters();
+      document.getElementById('c-mfr').value = mObj.id;
+      onCloudMfrChange();
+      document.getElementById('sc-msg').textContent = `✅ ${added}개 카테고리 일괄 등록 완료!`;
+      if (getGasUrl()) {
+        try { await gasPost({ action: 'save_db', db: DB }); } catch (e) {}
       }
     }
 

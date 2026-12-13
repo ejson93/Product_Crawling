@@ -43,6 +43,7 @@ FALLBACK_LG_CATEGORIES: list[CategoryInfo] = [
     CategoryInfo("CT50000032", "프로젝터", "TV/오디오", "https://www.lge.co.kr/category/projectors", {"superCategoryId": "CT50000024"}),
     CategoryInfo("CT50000036", "오디오", "TV/오디오", "https://www.lge.co.kr/category/home-audio", {"superCategoryId": "CT50000024"}),
     CategoryInfo("CT50000046", "노트북", "PC/모니터", "https://www.lge.co.kr/category/notebook", {"superCategoryId": "CT50000045"}),
+    CategoryInfo("CT50000047", "일체형/데스크톱/태블릿", "PC/모니터", "https://www.lge.co.kr/category/desktops", {"superCategoryId": "CT50000045"}),
     CategoryInfo("CT50000055", "모니터", "PC/모니터", "https://www.lge.co.kr/category/monitors", {"superCategoryId": "CT50000045"}),
     CategoryInfo("CT50000065", "냉장고", "주방가전", "https://www.lge.co.kr/category/refrigerators", {"superCategoryId": "CT50000064"}),
     CategoryInfo("CT50000072", "김치냉장고", "주방가전", "https://www.lge.co.kr/category/kimchi-refrigerators", {"superCategoryId": "CT50000064"}),

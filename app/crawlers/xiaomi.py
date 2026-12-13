@@ -32,6 +32,12 @@ HEADERS = {
 }
 
 FALLBACK_XIAOMI_CATEGORIES: list[CategoryInfo] = [
+    CategoryInfo("xiaomi", "Xiaomi 스마트폰 (휴대폰)", "모바일 · 스마트폰", "https://www.mi.com/kr/product-list/phone/xiaomi/"),
+    CategoryInfo("poco", "POCO 스마트폰 (휴대폰)", "모바일 · 스마트폰", "https://www.mi.com/kr/product-list/phone/poco/"),
+    CategoryInfo("tablet", "Xiaomi/Redmi 패드 (태블릿)", "모바일 · 태블릿", "https://www.mi.com/kr/product-list/tablets/tablet/"),
+    CategoryInfo("watch", "스마트 워치", "웨어러블", "https://www.mi.com/kr/product-list/smart-watch/watch/"),
+    CategoryInfo("band", "스마트 밴드", "웨어러블", "https://www.mi.com/kr/product-list/smart-band/band/"),
+    CategoryInfo("tws-earphone", "TWS 이어폰", "웨어러블", "https://www.mi.com/kr/product-list/earphones/tws-earphone/"),
     CategoryInfo("tv", "TV", "TV 및 가전 제품", "https://www.mi.com/kr/product-list/tvs-ha/tv/"),
     CategoryInfo("robot-vacuum", "로봇 청소기", "청소기", "https://www.mi.com/kr/product-list/vacuum-cleaner/robot-vacuum/"),
     CategoryInfo("stick-vacuums", "스틱 청소기", "청소기", "https://www.mi.com/kr/product-list/vacuum-cleaner/stick-vacuums/"),
@@ -47,6 +53,8 @@ FALLBACK_XIAOMI_CATEGORIES: list[CategoryInfo] = [
     CategoryInfo("kettle", "주전자", "조리 가전제품", "https://www.mi.com/kr/product-list/cooking-appliance/kettle/"),
     CategoryInfo("blender", "블렌더", "주방 가전제품", "https://www.mi.com/kr/product-list/kitchen-appliance/blender/"),
     CategoryInfo("toaster", "토스터기", "주방 가전제품", "https://www.mi.com/kr/product-list/kitchen-appliance/toaster/"),
+    CategoryInfo("router", "라우터", "라이프스타일 · 오피스", "https://www.mi.com/kr/product-list/office/router/"),
+    CategoryInfo("keyboard-mouse", "마우스/PC주변기기", "라이프스타일 · 오피스", "https://www.mi.com/kr/product-list/office/keyboard-mouse/"),
 ]
 
 
@@ -84,29 +92,27 @@ class XiaomiCrawler(BaseManufacturerCrawler):
                     root = r.json().get("data") or {}
                     cats: list[CategoryInfo] = []
                     seen: set[str] = set()
-                    # Focus on 스마트 홈 (home appliances & TV) + 라이프스타일 appliances
+                    # Include ALL official Xiaomi Korea product categories (스마트 홈, 라이프스타일, 모바일, 웨어러블)
                     for top in root.get("children") or []:
-                        top_tag = str(top.get("category_tag") or "")
-                        if top_tag not in ("smart-home", "life-style"):
-                            continue
+                        top_title = _clean(top.get("title"))
                         for mid in top.get("children") or []:
-                            grp_name = _clean(mid.get("title"))
+                            grp_name = _clean(mid.get("title")) or top_title
                             mid_tag = str(mid.get("category_tag") or "")
                             leaves = mid.get("children") or []
                             if not leaves and mid_tag and mid_tag not in seen:
                                 seen.add(mid_tag)
-                                cats.append(CategoryInfo(mid_tag, grp_name, _clean(top.get("title")), f"https://www.mi.com/kr/product-list/{mid_tag}/"))
+                                cats.append(CategoryInfo(mid_tag, grp_name, top_title, f"https://www.mi.com/kr/product-list/{mid_tag}/"))
                             for leaf in leaves:
                                 ltag = str(leaf.get("category_tag") or "")
                                 lname = _clean(leaf.get("title"))
-                                if not ltag or ltag in seen or "accessories" in ltag:
+                                if not ltag or ltag in seen:
                                     continue
                                 seen.add(ltag)
                                 cats.append(
                                     CategoryInfo(
                                         id=ltag,
                                         name=lname,
-                                        group=grp_name or _clean(top.get("title")),
+                                        group=f"{top_title} · {grp_name}" if top_title and top_title != grp_name else grp_name,
                                         url=f"https://www.mi.com/kr/product-list/{mid_tag}/{ltag}/",
                                     )
                                 )

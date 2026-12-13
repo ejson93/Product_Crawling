@@ -11,9 +11,17 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app.config import MANUALS_DIR, TEMPLATES_DIR, USP_IMAGES_DIR
-from app.crawlers.registry import get_crawler, list_manufacturers
+from app.crawlers.custom_generic import _slugify, discover_categories_from_homepage
+from app.crawlers.registry import (
+    get_all_categories_for_manufacturer,
+    get_crawler,
+    is_builtin_manufacturer,
+    list_manufacturers,
+)
 from app.database import (
     create_schedule,
+    delete_custom_category,
+    delete_custom_manufacturer,
     delete_schedule,
     get_conn,
     get_dashboard_stats,
@@ -21,11 +29,15 @@ from app.database import (
     get_product_detail,
     get_settings,
     init_db,
+    list_custom_categories,
+    list_custom_manufacturers,
     list_jobs,
     list_schedules,
     query_products,
     toggle_schedule,
     update_settings,
+    upsert_custom_category,
+    upsert_custom_manufacturer,
 )
 from app.exporter import export_to_excel
 from app.gdrive_sync import sync_crawl_results_to_gdrive
@@ -90,6 +102,35 @@ class UpdateSettingsRequest(BaseModel):
     gdrive_cleanup_local: Optional[bool] = None
 
 
+class CustomManufacturerRequest(BaseModel):
+    id: Optional[str] = None
+    name: str
+    site_url: str
+    status_note: str = ""
+    use_browser: bool = True
+
+
+class DiscoverCategoriesRequest(BaseModel):
+    site_url: str
+    use_browser: bool = True
+
+
+class CustomCategoryRequest(BaseModel):
+    manufacturer_id: str
+    id: Optional[str] = None
+    name: str
+    group: str = "커스텀 카테고리"
+    url: str
+    product_url_pattern: str = ""
+    css_selector: str = ""
+    use_browser: bool = True
+
+
+class BulkCustomCategoriesRequest(BaseModel):
+    manufacturer_id: str
+    categories: list[CustomCategoryRequest]
+
+
 # --- UI ---
 
 @app.get("/", response_class=HTMLResponse)
@@ -110,22 +151,130 @@ async def api_categories(manufacturer_id: str, refresh: bool = False):
     crawler = get_crawler(manufacturer_id)
     if not crawler:
         raise HTTPException(status_code=404, detail="제조사를 찾을 수 없습니다.")
-    cats = await crawler.get_categories(force_refresh=refresh)
+    cats = await get_all_categories_for_manufacturer(manufacturer_id, force_refresh=refresh)
     return {
         "manufacturer": crawler.manufacturer_id,
         "manufacturer_name": crawler.manufacturer_name,
         "implemented": crawler.implemented,
         "status_note": crawler.status_note,
+        "is_custom": not is_builtin_manufacturer(manufacturer_id),
         "categories": [
             {
                 "id": c.id,
                 "name": c.name,
                 "group": c.group,
                 "url": c.url,
+                "is_custom": bool((c.extra or {}).get("is_custom", False)),
             }
             for c in cats
         ],
     }
+
+
+# --- Custom Dynamic Manufacturers & Categories ---
+
+@app.get("/api/custom-manufacturers")
+async def api_list_custom_manufacturers():
+    mfrs = list_custom_manufacturers()
+    all_cats = list_custom_categories()
+    cats_by_mfr: dict[str, list[dict]] = {}
+    for c in all_cats:
+        cats_by_mfr.setdefault(c["manufacturer_id"], []).append(c)
+    for m in mfrs:
+        m["categories"] = cats_by_mfr.get(m["id"], [])
+    return {"custom_manufacturers": mfrs, "all_custom_categories": all_cats}
+
+
+@app.post("/api/custom-manufacturers")
+async def api_upsert_custom_manufacturer(req: CustomManufacturerRequest):
+    if not req.name.strip() or not req.site_url.strip():
+        raise HTTPException(status_code=400, detail="회사명과 공식 홈페이지 URL을 입력하세요.")
+    site_url = req.site_url.strip()
+    if not site_url.startswith(("http://", "https://")):
+        site_url = "https://" + site_url
+    mfr_id = _slugify(req.id or req.name, "company")
+    if is_builtin_manufacturer(mfr_id):
+        raise HTTPException(status_code=400, detail=f"'{mfr_id}'는 기본 내장 제조사 ID입니다. 다른 ID를 사용하세요.")
+    saved = upsert_custom_manufacturer(
+        mfr_id=mfr_id,
+        name=req.name.strip(),
+        site_url=site_url,
+        status_note=req.status_note,
+        use_browser=req.use_browser,
+    )
+    return {"manufacturer": saved}
+
+
+@app.delete("/api/custom-manufacturers/{manufacturer_id}")
+async def api_delete_custom_manufacturer(manufacturer_id: str):
+    if is_builtin_manufacturer(manufacturer_id):
+        raise HTTPException(status_code=400, detail="기본 내장 제조사는 삭제할 수 없습니다.")
+    delete_custom_manufacturer(manufacturer_id)
+    return {"deleted": manufacturer_id}
+
+
+@app.post("/api/custom-manufacturers/discover")
+async def api_discover_custom_categories(req: DiscoverCategoriesRequest):
+    if not req.site_url.strip():
+        raise HTTPException(status_code=400, detail="탐색할 홈페이지 URL을 입력하세요.")
+    found = await discover_categories_from_homepage(req.site_url.strip(), use_browser=req.use_browser)
+    return {"site_url": req.site_url.strip(), "count": len(found), "categories": found}
+
+
+@app.post("/api/custom-categories")
+async def api_upsert_custom_category(req: CustomCategoryRequest):
+    if not get_crawler(req.manufacturer_id):
+        raise HTTPException(status_code=404, detail="대상 제조사를 먼저 등록하세요.")
+    if not req.name.strip() or not req.url.strip():
+        raise HTTPException(status_code=400, detail="카테고리명과 목록 페이지 URL을 입력하세요.")
+    url = req.url.strip()
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
+    cat_id = _slugify(req.id or req.name, "cat")
+    saved = upsert_custom_category(
+        manufacturer_id=req.manufacturer_id,
+        cat_id=cat_id,
+        name=req.name.strip(),
+        url=url,
+        group=req.group or "커스텀 카테고리",
+        product_url_pattern=req.product_url_pattern,
+        css_selector=req.css_selector,
+        use_browser=req.use_browser,
+    )
+    return {"category": saved}
+
+
+@app.post("/api/custom-categories/bulk")
+async def api_bulk_upsert_custom_categories(req: BulkCustomCategoriesRequest):
+    if not get_crawler(req.manufacturer_id):
+        raise HTTPException(status_code=404, detail="대상 제조사를 먼저 등록하세요.")
+    saved_list = []
+    for c in req.categories:
+        if not c.name.strip() or not c.url.strip():
+            continue
+        url = c.url.strip()
+        if not url.startswith(("http://", "https://")):
+            url = "https://" + url
+        cat_id = _slugify(c.id or c.name, "cat")
+        saved_list.append(
+            upsert_custom_category(
+                manufacturer_id=req.manufacturer_id,
+                cat_id=cat_id,
+                name=c.name.strip(),
+                url=url,
+                group=c.group or "커스텀 카테고리",
+                product_url_pattern=c.product_url_pattern,
+                css_selector=c.css_selector,
+                use_browser=c.use_browser,
+            )
+        )
+    return {"saved_count": len(saved_list), "categories": saved_list}
+
+
+@app.delete("/api/custom-categories/{manufacturer_id}/{cat_id}")
+async def api_delete_custom_category(manufacturer_id: str, cat_id: str):
+    delete_custom_category(manufacturer_id, cat_id)
+    return {"deleted": cat_id, "manufacturer_id": manufacturer_id}
 
 
 # --- Crawl Jobs ---

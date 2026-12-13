@@ -82,14 +82,16 @@ function doPost(e) {
 
     if (action === 'crawl') {
       const mfr = req.manufacturer || 'lg';
+      const mfrName = req.manufacturer_name || mfr;
       const catId = req.category_id || (mfr === 'lg' ? 'CT50000025' : mfr === 'samsung' ? '34060000' : mfr === 'xiaomi' ? 'tv' : '0000000218');
       const catName = req.category_name || 'TV';
+      const catUrl = req.category_url || '';
       const mode = req.mode || 'full'; // 'full' or 'price_only'
       const maxProducts = Math.min(Math.max(parseInt(req.max_products || '5', 10) || 5, 1), 30);
       const offset = Math.max(parseInt(req.offset || '0', 10) || 0, 0);
       const downloadManuals = req.download_manuals !== false;
 
-      const crawlRes = _crawlBatch(mfr, catId, catName, mode, offset, maxProducts, downloadManuals);
+      const crawlRes = _crawlBatch(mfr, mfrName, catId, catName, catUrl, mode, offset, maxProducts, downloadManuals);
       const db = _loadDbFromDrive();
       crawlRes.products.forEach(p => _mergeProductIntoDb(db, p, mode === 'price_only'));
       db.generated_at = _nowStr() + ' (Google Drive 클라우드 크롤링)';
@@ -111,6 +113,13 @@ function doPost(e) {
         products: crawlRes.products,
         logs: crawlRes.logs
       });
+    }
+
+    if (action === 'discover_categories') {
+      const siteUrl = String(req.site_url || '').trim();
+      if (!siteUrl) return _jsonOut({ ok: false, error: 'Missing site_url' });
+      const cats = _discoverCategoriesGeneric(siteUrl);
+      return _jsonOut({ ok: true, site_url: siteUrl, count: cats.length, categories: cats });
     }
 
     if (action === 'setup_weekly_trigger') {
@@ -139,14 +148,14 @@ function doPost(e) {
  */
 function weeklyAutoPriceUpdate() {
   const targets = [
-    { mfr: 'lg', catId: 'CT50000025', catName: 'TV' },
-    { mfr: 'samsung', catId: '34060000', catName: 'TV' },
-    { mfr: 'xiaomi', catId: 'tv', catName: 'TV' }
+    { mfr: 'lg', mfrName: 'LG전자', catId: 'CT50000025', catName: 'TV', catUrl: '' },
+    { mfr: 'samsung', mfrName: '삼성전자', catId: '34060000', catName: 'TV', catUrl: '' },
+    { mfr: 'xiaomi', mfrName: '샤오미 (Xiaomi)', catId: 'tv', catName: 'TV', catUrl: '' }
   ];
   const db = _loadDbFromDrive();
   targets.forEach(t => {
     try {
-      const res = _crawlBatch(t.mfr, t.catId, t.catName, 'price_only', 0, 300, false);
+      const res = _crawlBatch(t.mfr, t.mfrName, t.catId, t.catName, t.catUrl, 'price_only', 0, 300, false);
       res.products.forEach(p => _mergeProductIntoDb(db, p, true));
     } catch (e) {}
   });
@@ -238,12 +247,13 @@ function _mergeProductIntoDb(db, incoming, priceOnly) {
 
 // ==================== Cloud Crawlers (Server-side via UrlFetchApp) ====================
 
-function _crawlBatch(mfr, catId, catName, mode, offset, maxProducts, downloadManuals) {
-  if (mfr === 'lg') return _crawlLG(catId, catName, mode, offset, maxProducts, downloadManuals);
-  if (mfr === 'samsung') return _crawlSamsung(catId, catName, mode, offset, maxProducts);
-  if (mfr === 'xiaomi') return _crawlXiaomi(catId, catName, mode, offset, maxProducts);
-  if (mfr === 'haier') return _crawlHaier(catId, catName, mode, offset, maxProducts);
-  return { products: [], total_available: 0, manuals_saved: 0, logs: ['지원되지 않는 제조사: ' + mfr] };
+function _crawlBatch(mfr, mfrName, catId, catName, catUrl, mode, offset, maxProducts, downloadManuals) {
+  if (mfr === 'lg' && !catId.startsWith('custom-')) return _crawlLG(catId, catName, mode, offset, maxProducts, downloadManuals);
+  if (mfr === 'samsung' && !catId.startsWith('custom-')) return _crawlSamsung(catId, catName, mode, offset, maxProducts);
+  if (mfr === 'xiaomi' && !catId.startsWith('custom-')) return _crawlXiaomi(catId, catName, mode, offset, maxProducts);
+  if (mfr === 'haier' && !catId.startsWith('custom-')) return _crawlHaier(catId, catName, mode, offset, maxProducts);
+  if (catUrl) return _crawlGeneric(mfr, mfrName, catId, catName, catUrl, mode, offset, maxProducts);
+  return { products: [], total_available: 0, manuals_saved: 0, logs: ['카테고리 URL이 지정되지 않았습니다: ' + mfr + '/' + catId] };
 }
 
 function _crawlLG(catId, catName, mode, offset, maxProducts, downloadManuals) {
@@ -485,47 +495,203 @@ function _crawlXiaomi(catId, catName, mode, offset, maxProducts) {
 }
 
 function _crawlHaier(catId, catName, mode, offset, maxProducts) {
-  const resp = UrlFetchApp.fetch('https://www.haier.co.kr/', { headers: { 'User-Agent': DEFAULT_UA }, muteHttpExceptions: true });
+  const parts = String(catId || '0000000218').split(':');
+  const scrId = parts[0];
+  const sCate = parts.length > 1 ? parts[1] : '';
+  const found = [];
+  const seen = {};
+  for (let page = 1; page <= 10; page++) {
+    const resp = UrlFetchApp.fetch('https://www.haier.co.kr/board/board_product/getPrdList.asp', {
+      method: 'post',
+      headers: {
+        'User-Agent': DEFAULT_UA,
+        'Referer': 'https://www.haier.co.kr/board/board_product/board_list.asp?scrID=' + scrId
+      },
+      payload: {
+        scrID: scrId,
+        page: String(page),
+        s_cate: sCate,
+        s_cate2: '',
+        s_cate3: '',
+        s_key: '',
+        s_word: '',
+        sort: ''
+      },
+      muteHttpExceptions: true
+    });
+    if (resp.getResponseCode() !== 200) break;
+    const html = resp.getContentText();
+    const re = /goDetail\(\s*'(\d+)'\s*,\s*'bd_num'\s*\)[\s\S]*?(?:<p[^>]*class="[^"]*tit[^"]*"[^>]*>|<strong[^>]*>|<span[^>]*class="[^"]*tit[^"]*"[^>]*>)([\s\S]*?)<\/(?:p|strong|span)>/gi;
+    const reFallback = /goDetail\(\s*'(\d+)'\s*,\s*'bd_num'\s*\)/gi;
+    let addedOnPage = 0;
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      const bd = m[1], txt = _stripHtml(m[2]);
+      if (seen[bd]) continue;
+      seen[bd] = true;
+      addedOnPage++;
+      const cm = txt.match(/\b([A-Z]{2,5}\d{2,4}[A-Z0-9-]{1,8})\b/);
+      found.push({
+        mfr: 'haier', mfr_name: '하이얼 (Haier)', cat_id: catId, cat_name: catName,
+        code: cm ? cm[1] : ('HAIER_' + bd.slice(-6)), name: txt || ('Haier ' + bd), year: '', rel: '',
+        url: 'https://www.haier.co.kr/board/board_product/board_detail.asp?scrID=' + scrId + '&bd_num=' + bd,
+        img: '', op: null, sp: null, pnote: '',
+        ks: {}, sg: {}, specs: {}, usps: [],
+        mans: [{ tt: '하이얼코리아 제품 설명서 자료실', lg: '한글', ft: 'HTML', u: 'https://www.haier.co.kr/board/board_manual/board_list.asp?scrID=0000000231', sz: 0 }], ph: []
+      });
+    }
+    if (addedOnPage === 0) {
+      while ((m = reFallback.exec(html)) !== null) {
+        const bd = m[1];
+        if (seen[bd]) continue;
+        seen[bd] = true;
+        addedOnPage++;
+        found.push({
+          mfr: 'haier', mfr_name: '하이얼 (Haier)', cat_id: catId, cat_name: catName,
+          code: 'HAIER_' + bd.slice(-6), name: 'Haier ' + catName + ' (' + bd.slice(-6) + ')', year: '', rel: '',
+          url: 'https://www.haier.co.kr/board/board_product/board_detail.asp?scrID=' + scrId + '&bd_num=' + bd,
+          img: '', op: null, sp: null, pnote: '',
+          ks: {}, sg: {}, specs: {}, usps: [],
+          mans: [{ tt: '하이얼코리아 제품 설명서 자료실', lg: '한글', ft: 'HTML', u: 'https://www.haier.co.kr/board/board_manual/board_list.asp?scrID=0000000231', sz: 0 }], ph: []
+        });
+      }
+    }
+    if (addedOnPage === 0) break;
+  }
+  const slice = found.slice(offset, offset + maxProducts);
+  return { products: slice, total_available: found.length, manuals_saved: 0, logs: ['하이얼 ' + catName + ' ' + slice.length + '개 수집 (전체 ' + found.length + '건)'] };
+}
+
+function _resolveUrl(baseUrl, href) {
+  if (!href) return '';
+  if (/^https?:\/\//i.test(href)) return href.split('#')[0];
+  const m = String(baseUrl).match(/^(https?:\/\/[^\/]+)/i);
+  const origin = m ? m[1] : '';
+  if (href.indexOf('//') === 0) return 'https:' + href.split('#')[0];
+  if (href.indexOf('/') === 0) return origin + href.split('#')[0];
+  return baseUrl.replace(/\/[^\/]*$/, '/') + href.split('#')[0];
+}
+
+function _discoverCategoriesGeneric(siteUrl) {
+  const url = /^https?:\/\//i.test(siteUrl) ? siteUrl : ('https://' + siteUrl);
+  const resp = UrlFetchApp.fetch(url, { headers: { 'User-Agent': DEFAULT_UA }, muteHttpExceptions: true });
+  if (resp.getResponseCode() !== 200) return [];
   const html = resp.getContentText();
-  const re = /href="([^"]*board_detail\.asp[^"]*bd_num=(\d+)[^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
+  const originM = url.match(/^https?:\/\/(?:www\.)?([^\/]+)/i);
+  const host = originM ? originM[1].toLowerCase() : '';
+  const noise = /login|signin|signup|cart|bag|checkout|mypage|support|service|faq|privacy|terms|policy|career|news|press|event|notice|store-locator|javascript:|mailto:|tel:/i;
+  const re = /<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   const found = [];
   const seen = {};
   let m;
-  while ((m = re.exec(html)) !== null) {
-    const href = m[1], bd = m[2], txt = _stripHtml(m[3]);
-    if (seen[bd] || !txt) continue;
-    if (catId !== '0000000217' && href.indexOf('scrID=' + catId) === -1) continue;
-    seen[bd] = true;
-    const cm = txt.match(/\b([A-Z]{2,5}\d{2,4}[A-Z0-9-]{1,8})\b/);
-    const pm = txt.match(/([\d,]{4,})\s*원/);
-    const price = pm ? parseInt(pm[1].replace(/,/g, ''), 10) : null;
-    found.push({
-      mfr: 'haier', mfr_name: '하이얼 (Haier)', cat_id: catId, cat_name: catName,
-      code: cm ? cm[1] : ('HAIER_' + bd.slice(-6)), name: txt, year: '', rel: '',
-      url: href.indexOf('http') === 0 ? href : ('https://www.haier.co.kr' + href),
-      img: '', op: price, sp: price, pnote: price ? '하이얼코리아 공식가' : '',
-      ks: {}, sg: {}, specs: {}, usps: [],
-      mans: [{ tt: '하이얼코리아 제품 설명서 자료실', lg: '한글', ft: 'HTML', u: 'https://www.haier.co.kr/board/board_manual/board_list.asp?scrID=0000000231', sz: 0 }], ph: []
-    });
+  while ((m = re.exec(html)) !== null && found.length < 40) {
+    const full = _resolveUrl(url, m[1]);
+    const name = _stripHtml(m[2]);
+    if (!full || !name || name.length < 2 || name.length > 32) continue;
+    if (noise.test(full) || full.replace(/\/$/, '') === url.replace(/\/$/, '')) continue;
+    if (host && full.toLowerCase().indexOf(host.split('.').slice(-2).join('.')) === -1) continue;
+    if (seen[full] || seen['n:' + name]) continue;
+    seen[full] = true; seen['n:' + name] = true;
+    const slug = (full.replace(/\/$/, '').split('/').pop() || ('cat' + found.length)).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || ('cat' + found.length);
+    found.push({ id: 'custom-' + slug, name: name, group: '자동 탐색', url: full });
   }
-  const slice = found.slice(offset, offset + maxProducts);
-  return { products: slice, total_available: found.length, manuals_saved: 0, logs: ['하이얼 ' + catName + ' ' + slice.length + '개 수집'] };
+  return found;
+}
+
+function _crawlGeneric(mfr, mfrName, catId, catName, catUrl, mode, offset, maxProducts) {
+  const logs = [];
+  const resp = UrlFetchApp.fetch(catUrl, { headers: { 'User-Agent': DEFAULT_UA }, muteHttpExceptions: true });
+  if (resp.getResponseCode() !== 200) {
+    return { products: [], total_available: 0, manuals_saved: 0, logs: ['목록 페이지 로드 실패 HTTP ' + resp.getResponseCode()] };
+  }
+  const listHtml = resp.getContentText();
+  const hostM = catUrl.match(/^https?:\/\/(?:www\.)?([^\/]+)/i);
+  const hostTail = hostM ? hostM[1].toLowerCase().split('.').slice(-2).join('.') : '';
+  const noise = /login|signin|cart|bag|checkout|mypage|support|faq|privacy|terms|policy|career|news|press|event|javascript:|mailto:|tel:|\.(jpg|png|webp|svg|pdf|css|js)$/i;
+  const hints = /\/product|\/products|\/item|\/goods|\/detail|\/model|\/p\/|\/dp\/|\/buy|\/shop\//i;
+
+  const links = [];
+  const seen = {};
+  const aRe = /<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = aRe.exec(listHtml)) !== null && links.length < 100) {
+    const u = _resolveUrl(catUrl, m[1]);
+    if (!u || seen[u] || u.replace(/\/$/, '') === catUrl.replace(/\/$/, '') || noise.test(u)) continue;
+    if (hostTail && u.toLowerCase().indexOf(hostTail) === -1) continue;
+    if (hints.test(u) || /<img/i.test(m[2])) {
+      seen[u] = true;
+      links.push(u);
+    }
+  }
+  if (!links.length) links.push(catUrl);
+
+  const slice = links.slice(offset, offset + maxProducts);
+  const products = [];
+  slice.forEach(purl => {
+    try {
+      const phtml = (purl === catUrl) ? listHtml : UrlFetchApp.fetch(purl, { headers: { 'User-Agent': DEFAULT_UA }, muteHttpExceptions: true }).getContentText();
+      const titleM = phtml.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)
+        || phtml.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)
+        || phtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const name = _stripHtml(titleM ? titleM[1] : catName);
+      const imgM = phtml.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
+      const imgUrl = imgM ? _resolveUrl(purl, imgM[1]) : '';
+      const plain = _stripHtml(phtml);
+      const prM = plain.match(/(?:₩|KRW\s*)([1-9]\d{0,2}(?:,\d{3})+)/) || plain.match(/([1-9]\d{0,2}(?:,\d{3})+)\s*원/);
+      const price = prM ? parseInt(prM[1].replace(/,/g, ''), 10) : null;
+      const codeM = (name + ' ' + purl).match(/\b([A-Z]{2,6}[-_]?[0-9]{2,5}[A-Z0-9-]{0,10})\b/);
+      const slug = (purl.replace(/\/$/, '').split('/').pop() || 'ITEM').replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 28);
+      const code = codeM ? codeM[1] : (slug || ('ITEM_' + products.length));
+
+      const specs = {};
+      const trRe = /<tr[^>]*>\s*<t[hd][^>]*>([\s\S]*?)<\/t[hd]>\s*<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/gi;
+      let sm;
+      while ((sm = trRe.exec(phtml)) !== null) {
+        const k = _stripHtml(sm[1]), v = _stripHtml(sm[2]);
+        if (k && v && k.length <= 50 && v.length <= 300 && k !== v) specs[k] = v;
+      }
+      const dtRe = /<dt[^>]*>([\s\S]*?)<\/dt>\s*<dd[^>]*>([\s\S]*?)<\/dd>/gi;
+      while ((sm = dtRe.exec(phtml)) !== null) {
+        const k = _stripHtml(sm[1]), v = _stripHtml(sm[2]);
+        if (k && v && k.length <= 50 && v.length <= 300 && k !== v) specs[k] = v;
+      }
+      const ks = _buildKeySpecs(specs, '');
+      const mans = [];
+      const pdfRe = /<a[^>]+href=["']([^"']+\.pdf[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
+      while ((sm = pdfRe.exec(phtml)) !== null && mans.length < 5) {
+        mans.push({ tt: _stripHtml(sm[2]) || '사용설명서 (PDF)', lg: '한글', ft: 'PDF', u: _resolveUrl(purl, sm[1]), sz: 0 });
+      }
+      products.push({
+        mfr: mfr, mfr_name: mfrName, cat_id: catId, cat_name: catName,
+        code: code, name: name.slice(0, 180), year: '', rel: '',
+        url: purl, img: imgUrl, op: price, sp: price, pnote: price ? (mfrName + ' 추출가') : '',
+        ks: ks, sg: Object.keys(specs).length ? { '제품 스펙': specs } : {}, specs: specs,
+        usps: [], mans: mans, ph: []
+      });
+    } catch (e) {}
+  });
+  logs.push(mfrName + ' ' + catName + ' ' + products.length + '개 수집 (후보 ' + links.length + '건)');
+  return { products: products, total_available: links.length, manuals_saved: 0, logs: logs };
 }
 
 function _buildKeySpecs(specs, rel) {
   const rules = [
-    ['화면 크기', ['화면 사이즈 (베젤 미포함)', '화면 사이즈', '화면크기']],
+    ['화면 크기', ['화면 사이즈 (베젤 미포함)', '화면 사이즈', '화면크기', '디스플레이 크기', '크기(Main Display)']],
     ['디스플레이 종류', ['디스플레이 종류', '디스플레이 유형', '패널 종류']],
-    ['해상도', ['해상도']],
-    ['주사율', ['주사율']],
-    ['화질 프로세서', ['화질 프로세서', '화질엔진', 'AI 프로세서', '프로세서']],
+    ['해상도', ['해상도', 'Resolution']],
+    ['주사율', ['주사율', '최대 주사율', '재생률']],
+    ['프로세서/CPU', ['CPU 속도', 'CPU 종류', '프로세서', '화질 프로세서', '화질엔진', 'AI 프로세서', 'CPU', '칩셋']],
+    ['메모리(RAM)', ['메모리(GB)', '메모리', '시스템 메모리', 'RAM']],
+    ['저장용량', ['스토리지(GB)', '스토리지', '저장공간', 'SSD', '내장 메모리']],
+    ['카메라', ['후면 카메라 - 화소', '후면 카메라', '카메라']],
+    ['배터리', ['배터리 용량', '배터리']],
     ['HDR', ['HDR (High Dynamic Range)', 'HDR 10+', 'HDR']],
     ['스피커 출력', ['스피커 출력', '사운드출력(RMS)', '오디오 출력']],
-    ['스피커 채널', ['스피커 채널', '스피커 시스템']],
-    ['운영체제', ['운영체제', '운영 체제']],
+    ['운영체제', ['운영체제', '운영 체제', 'OS']],
     ['에너지효율등급', ['에너지소비효율등급', '소비효율등급']],
     ['소비전력', ['소비전력 (W)', '소비전력']],
-    ['용량', ['전체 용량', '세탁 용량', '냉방면적', '용량']],
+    ['용량/면적', ['전체 용량', '세탁 용량', '냉방면적', '청정면적', '표준사용면적', '용량']],
+    ['무게', ['무게 (g)', '무게 (kg)', '제품 무게', '무게']],
     ['출시년월', ['동일 모델의 출시년월', '동일모델의 출시년월', '출시년월']]
   ];
   const ks = {};
@@ -541,6 +707,13 @@ function _buildKeySpecs(specs, rel) {
     if (!val && label === '출시년월' && rel) val = rel;
     if (val) ks[label] = val;
   });
+  if (Object.keys(ks).length < 4) {
+    Object.keys(specs).forEach(k => {
+      if (Object.keys(ks).length < 6 && k.length <= 28 && String(specs[k]).length <= 80 && !ks[k]) {
+        ks[k] = specs[k];
+      }
+    });
+  }
   return ks;
 }
 

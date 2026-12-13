@@ -32,11 +32,28 @@ HEADERS = {
 }
 
 HAIER_CATEGORIES: list[CategoryInfo] = [
-    CategoryInfo("0000000218", "냉장고", "주방가전", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000218&pageNum=2&subNum=2&ssubNum=1"),
-    CategoryInfo("0000000219", "냉동고", "주방가전", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000219&pageNum=2&subNum=3&ssubNum=1"),
-    CategoryInfo("0000000220", "에어컨", "에어케어", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000220&pageNum=2&subNum=4&ssubNum=1"),
-    CategoryInfo("0000000221", "세탁기", "생활가전", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000221&pageNum=2&subNum=5&ssubNum=1"),
-    CategoryInfo("0000000249", "생활가전 (TV/소형가전)", "생활가전", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000249&pageNum=2&subNum=6&ssubNum=1"),
+    # 냉장고 (대분류 + 세부 카테고리)
+    CategoryInfo("0000000218", "냉장고 (전체)", "냉장고", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000218&pageNum=2&subNum=2&ssubNum=1"),
+    CategoryInfo("0000000218:0000000050", "양문형 냉장고(4도어)", "냉장고", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000218&s_cate=0000000050"),
+    CategoryInfo("0000000218:0000000030", "일반 냉장고", "냉장고", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000218&s_cate=0000000030"),
+    CategoryInfo("0000000218:0000000010", "레트로 냉장고", "냉장고", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000218&s_cate=0000000010"),
+    CategoryInfo("0000000218:0000000020", "김치냉장고", "냉장고", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000218&s_cate=0000000020"),
+    CategoryInfo("0000000218:0000000040", "와인셀러", "냉장고", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000218&s_cate=0000000040"),
+    CategoryInfo("0000000218:0000000060", "쇼케이스", "냉장고", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000218&s_cate=0000000060"),
+    # 냉동고
+    CategoryInfo("0000000219", "냉동고", "냉동고", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000219&pageNum=2&subNum=3&ssubNum=1"),
+    # 에어컨
+    CategoryInfo("0000000220", "에어컨 (벽걸이)", "에어컨", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000220&pageNum=2&subNum=4&ssubNum=1"),
+    # 세탁기 (대분류 + 세부 카테고리)
+    CategoryInfo("0000000221", "세탁기 (전체)", "세탁기", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000221&pageNum=2&subNum=5&ssubNum=1"),
+    CategoryInfo("0000000221:0000000200", "드럼세탁기", "세탁기", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000221&s_cate=0000000200"),
+    CategoryInfo("0000000221:0000000100", "통돌이 세탁기", "세탁기", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000221&s_cate=0000000100"),
+    # 생활가전 (대분류 + 세부 카테고리)
+    CategoryInfo("0000000249", "생활가전 (전체)", "생활가전", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000249&pageNum=2&subNum=6&ssubNum=1"),
+    CategoryInfo("0000000249:0000000010", "로봇청소기", "생활가전", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000249&s_cate=0000000010"),
+    CategoryInfo("0000000249:0000000011", "식기세척기", "생활가전", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000249&s_cate=0000000011"),
+    CategoryInfo("0000000249:0000000020", "제습기", "생활가전", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000249&s_cate=0000000020"),
+    # 전체
     CategoryInfo("0000000217", "전체상품", "전체", f"{HAIER_BASE}/board/board_product/board_list.asp?scrID=0000000217&pageNum=2&subNum=1&ssubNum=1"),
 ]
 
@@ -76,6 +93,7 @@ class HaierCrawler(BaseManufacturerCrawler):
         seen_bd: set[str] = set()
         ajax_url = f"{HAIER_BASE}/board/board_product/getPrdList.asp"
 
+        scr_id, s_cate = (category.id.split(":", 1) if ":" in category.id else (category.id, ""))
         for page_num in range(1, 30):
             if cancel_check and cancel_check():
                 break
@@ -89,8 +107,8 @@ class HaierCrawler(BaseManufacturerCrawler):
                         "e_page": str(page_num),
                         "s_string": "",
                         "orderBy": "",
-                        "scrID": category.id,
-                        "s_cate": "",
+                        "scrID": scr_id,
+                        "s_cate": s_cate,
                     },
                     headers={**HEADERS, "Referer": category.url, "X-Requested-With": "XMLHttpRequest"},
                     timeout=20.0,

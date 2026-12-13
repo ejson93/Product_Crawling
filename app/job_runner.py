@@ -5,7 +5,8 @@ import traceback
 from pathlib import Path
 from typing import Optional
 
-from app.crawlers.registry import get_crawler
+from app.crawlers.custom_generic import GenericCustomCrawler
+from app.crawlers.registry import get_all_categories_for_manufacturer, get_crawler, is_builtin_manufacturer
 from app.database import (
     create_job,
     finish_job,
@@ -103,7 +104,7 @@ class CrawlJobManager:
 
         try:
             update_job_progress(job_id, f"{crawler.manufacturer_name} 카테고리 목록 확인 중...")
-            all_cats = await crawler.get_categories()
+            all_cats = await get_all_categories_for_manufacturer(manufacturer)
             cat_map = {c.id: c for c in all_cats}
 
             if "*" in category_ids or not category_ids:
@@ -155,7 +156,16 @@ class CrawlJobManager:
                             total_manuals += 1
                             downloaded_manual_paths.append(Path(m.local_path))
 
-                products = await crawler.crawl_category(
+                active_crawler = crawler
+                if is_builtin_manufacturer(manufacturer) and (cat.extra or {}).get("is_custom"):
+                    active_crawler = GenericCustomCrawler(
+                        manufacturer_id=crawler.manufacturer_id,
+                        manufacturer_name=crawler.manufacturer_name,
+                        site_url=crawler.site_url,
+                        use_browser=bool((cat.extra or {}).get("use_browser", True)),
+                    )
+
+                products = await active_crawler.crawl_category(
                     cat,
                     price_only=price_only,
                     download_manuals=download_manuals,

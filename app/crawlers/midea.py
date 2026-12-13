@@ -50,6 +50,8 @@ MIDEA_CATEGORIES: list[CategoryInfo] = [
     CategoryInfo("air-fryer", "에어프라이어", "주방 가전", f"{MIDEA_BASE}/kr/kitchen-appliances/air-fryer"),
     CategoryInfo("induction", "인덕션", "주방 가전", f"{MIDEA_BASE}/kr/kitchen-appliances/induction"),
     CategoryInfo("vacuum-cleaner", "청소기", "생활가전", f"{MIDEA_BASE}/kr/living-appliances/vacuum-cleaner"),
+    CategoryInfo("air-solution", "공조가전 (공기청정기/제습기)", "생활가전", f"{MIDEA_BASE}/kr/living-appliances/air-solution"),
+    CategoryInfo("heater", "히터", "생활가전", f"{MIDEA_BASE}/kr/living-appliances/heater"),
 ]
 
 
@@ -64,7 +66,44 @@ class MideaCrawler(BaseManufacturerCrawler):
     implemented = True
     status_note = "마이디어 코리아 공식 사이트 전체 카테고리 · Playwright 동적 로딩 · 스펙/USP OCR 지원"
 
+    def __init__(self) -> None:
+        self._cached_cats: Optional[list[CategoryInfo]] = None
+
     async def get_categories(self, force_refresh: bool = False) -> list[CategoryInfo]:
+        if self._cached_cats and not force_refresh:
+            return list(self._cached_cats)
+        try:
+            async with httpx.AsyncClient(headers=HEADERS, timeout=20.0, follow_redirects=True) as hc:
+                r = await hc.get(f"{MIDEA_BASE}/kr")
+                if r.status_code == 200:
+                    soup = BeautifulSoup(r.text, "lxml")
+                    group_labels = {
+                        "air-conditioner": "에어컨",
+                        "refrigerator": "냉장고",
+                        "laundry": "세탁기 & 건조기",
+                        "kitchen-appliances": "주방 가전",
+                        "living-appliances": "생활가전",
+                    }
+                    cats: list[CategoryInfo] = []
+                    seen: set[str] = set()
+                    for a in soup.select("a[href]"):
+                        h = (a.get("href") or "").split("?")[0].rstrip("/")
+                        t = _clean(a.get_text(" ", strip=True))
+                        parts = [x for x in h.split("/") if x]
+                        if len(parts) < 3 or parts[0] != "kr" or parts[1] not in group_labels or not t:
+                            continue
+                        if parts[-1] in ("residential", "standard-refrigerator"):
+                            continue
+                        cid = parts[-1]
+                        if cid in seen:
+                            continue
+                        seen.add(cid)
+                        cats.append(CategoryInfo(cid, t, group_labels[parts[1]], f"{MIDEA_BASE}{h}"))
+                    if len(cats) >= 10:
+                        self._cached_cats = cats
+                        return list(cats)
+        except Exception:
+            pass
         return list(MIDEA_CATEGORIES)
 
     async def _discover_products_via_playwright(

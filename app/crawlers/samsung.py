@@ -35,17 +35,42 @@ HEADERS = {
 }
 
 SAMSUNG_CATEGORIES: list[CategoryInfo] = [
+    # TV / 오디오
     CategoryInfo("34060000", "TV", "TV/오디오", "https://www.samsung.com/sec/tvs/all-tvs/"),
-    CategoryInfo("41040000", "오디오/사운드바", "TV/오디오", "https://www.samsung.com/sec/audio-devices/all-audio-devices/"),
+    CategoryInfo("100049602", "프로젝터", "TV/오디오", "https://www.samsung.com/sec/projectors/all-projectors/"),
+    CategoryInfo("100043573", "무빙스타일", "TV/오디오", "https://www.samsung.com/sec/moving_style/all-moving_style/"),
+    CategoryInfo("41040000", "삼성 오디오/사운드바", "TV/오디오", "https://www.samsung.com/sec/samsung-audio/all-samsung-audio/"),
+    CategoryInfo("100050210", "하만 오디오 (JBL/하만카돈)", "TV/오디오", "https://www.samsung.com/sec/harman-speaker/all-harman-speaker/"),
+    # 주방가전
     CategoryInfo("36010000", "냉장고", "주방가전", "https://www.samsung.com/sec/refrigerators/all-refrigerators/"),
     CategoryInfo("36020000", "김치냉장고", "주방가전", "https://www.samsung.com/sec/kimchi-refrigerators/all-kimchi-refrigerators/"),
     CategoryInfo("36080000", "식기세척기", "주방가전", "https://www.samsung.com/sec/dishwashers/all-dishwashers/"),
-    CategoryInfo("36070000", "인덕션/전기레인지·오븐", "주방가전", "https://www.samsung.com/sec/electric-range/all-electric-range/"),
-    CategoryInfo("100043932", "세탁기/건조기", "생활가전", "https://www.samsung.com/sec/washers-and-dryers/all-washers-and-dryers/"),
-    CategoryInfo("37090000", "에어드레서", "생활가전", "https://www.samsung.com/sec/airdresser/all-airdresser/"),
-    CategoryInfo("37030000", "청소기", "생활가전", "https://www.samsung.com/sec/vacuum-cleaners/all-vacuum-cleaners/"),
+    CategoryInfo("36070000", "인덕션/전기레인지·큐커", "주방가전", "https://www.samsung.com/sec/electric-range/all-electric-range/"),
+    CategoryInfo("100020195", "정수기", "주방가전", "https://www.samsung.com/sec/water-purifier/all-water-purifier/"),
+    CategoryInfo("100027453", "빌트인 후드", "주방가전", "https://www.samsung.com/sec/hood/all-hood/"),
+    # 생활가전
+    CategoryInfo("100043932", "세탁기 & 건조기", "생활가전", "https://www.samsung.com/sec/washers-and-dryers/all-washers-and-dryers/"),
+    CategoryInfo("37090000", "에어드레서 & 슈드레서", "생활가전", "https://www.samsung.com/sec/airdresser/all-airdresser/"),
+    CategoryInfo("37030000", "청소기 (무선·로봇)", "생활가전", "https://www.samsung.com/sec/vacuum-cleaners/all-vacuum-cleaners/"),
+    CategoryInfo("37050000", "소형가전", "생활가전", "https://www.samsung.com/sec/small-appliances/all-small-appliances/"),
+    # 에어케어
     CategoryInfo("37010000", "에어컨", "에어케어", "https://www.samsung.com/sec/air-conditioners/all-air-conditioners/"),
-    CategoryInfo("37020000", "공기청정기", "에어케어", "https://www.samsung.com/sec/air-purifiers/all-air-purifiers/"),
+    CategoryInfo("100024278", "시스템에어컨", "에어케어", "https://www.samsung.com/sec/system-air-conditioners/all-system-air-conditioners/"),
+    CategoryInfo("37040000", "공기청정기", "에어케어", "https://www.samsung.com/sec/air-cleaner/all-air-cleaner/"),
+    CategoryInfo("100043590", "제습기", "에어케어", "https://www.samsung.com/sec/dehumidifier/all-dehumidifier/"),
+    # PC / 모니터
+    CategoryInfo("39120000", "갤럭시 북 (노트북)", "PC/모니터", "https://www.samsung.com/sec/galaxybook/all-galaxybook/"),
+    CategoryInfo("39020000", "데스크탑 / 올인원 PC", "PC/모니터", "https://www.samsung.com/sec/pc/all-pc/"),
+    CategoryInfo("39030000", "모니터", "PC/모니터", "https://www.samsung.com/sec/monitors/all-monitors/"),
+    CategoryInfo("39040000", "프린터", "PC/모니터", "https://www.samsung.com/sec/printers/all-printers/"),
+    CategoryInfo("40030000", "메모리/스토리지", "PC/모니터", "https://www.samsung.com/sec/memory-storage/all-memory-storage/"),
+    # 모바일 / 태블릿(패드) / 웨어러블
+    CategoryInfo("33010000", "갤럭시 스마트폰 (휴대폰)", "모바일/태블릿", "https://www.samsung.com/sec/smartphones/all-smartphones/"),
+    CategoryInfo("33020000", "갤럭시 탭 (패드/태블릿)", "모바일/태블릿", "https://www.samsung.com/sec/tablets/all-tablets/"),
+    CategoryInfo("33110000", "갤럭시 워치", "모바일/태블릿", "https://www.samsung.com/sec/watches/all-watches/"),
+    CategoryInfo("33120000", "갤럭시 버즈", "모바일/태블릿", "https://www.samsung.com/sec/buds/all-buds/"),
+    CategoryInfo("100040645", "갤럭시 링", "모바일/태블릿", "https://www.samsung.com/sec/rings/all-rings/"),
+    CategoryInfo("100024735", "스마트싱스 상품", "모바일/태블릿", "https://www.samsung.com/sec/smartthings-accessories/all-smartthings-accessories/"),
 ]
 
 
